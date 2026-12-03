@@ -1,0 +1,333 @@
+"""
+radiative-conductive solver of one regolith column: two-stream equations with isotropic scattering, hemispheric mean 1/2
+a fork of RegolithColumn in ../regolith_rt/examples/regolith_eclipse_example.py
+
+symbols: U, D upward and downward diffuse flux [W m^-2 um^-1]; E = D at the top; B Planck function [W m^-2 sr^-1 um^-1]
+         S starlight at the planet [W m^-2 um^-1]; tau optical depth; T temperature [K]
+array axes: l wavelength; i, j layers, counted from the top; n columns
+suffixes: _lay at layer centers, _int at layer interfaces
+"""
+
+import warnings
+
+import numpy as np
+
+from soileh_source import phys_const as pc
+from soileh_source import planck
+from soileh_source.scattering import MAX_OMEGA
+
+# heating table
+T_TABLE_MIN, T_TABLE_MAX = 15.0, 4000.0         # temperatures covered, in K
+
+# depth grid
+N_BISECTIONS = 200                              # steps of the bisection for the growth factor of the layers
+LOG_GROWTH_MIN, LOG_GROWTH_MAX = -30.0, np.log(2.0)    # its bracket, in log(growth - 1)
+
+# Newton iteration for the temperatures
+NEWTON_TOLERANCE = 1e-7                         # largest residual, relative to the column's total heating
+N_NEWTON_MAX = 200
+MAX_NEWTON_STEP = 0.2                           # largest change per step, relative to T
+
+
+def calculate_layer_growth(dz_top, z_max, n_layers):
+    """ returns r such that n_layers layers of thickness dz_top r^i add up to z_max, dz_top and z_max in m """
+
+    lower, upper = LOG_GROWTH_MIN, LOG_GROWTH_MAX
+    for _ in range(N_BISECTIONS):
+        growth = 1.0 + np.exp(0.5 * (lower + upper))
+        if dz_top * np.expm1(n_layers * np.log(growth)) / (growth - 1) > z_max:
+            upper = np.log(growth - 1)
+        else:
+            lower = np.log(growth - 1)
+
+    return growth
+
+
+class RegolithResponse:
+    """
+    stores the linear radiative response of a column, which depends on the optics, the grids and k_cond only, so that
+    all facets share it: the fluxes and heating per unit source, and the heating tabulated in temperature
+    """
+
+    def __init__(self, lam, dlam, omega_star, delta_star, k_cond, n_layers=80, dz_top_frac=0.05, z_max_mult=10.0, n_T=200):
+
+        self.lam, self.dlam, self.n_layers = lam, dlam, n_layers         # [um], [um]
+
+        self.build_depth_grid(delta_star, dz_top_frac, z_max_mult)
+        self.calculate_optical_depths(omega_star, delta_star)
+        flux_per_source = self.solve_two_stream()
+        absorption_per_B = self.calculate_source_responses(flux_per_source)
+        del flux_per_source                                              # large; frees memory for the table
+        self.tabulate_heating(absorption_per_B, n_T)
+        self.build_conduction_matrix(k_cond)
+
+    # ------------------------------------------------------------ setup
+    def build_depth_grid(self, delta_star, dz_top_frac, z_max_mult):
+        """ builds layers that thicken downward, from a fraction of the smallest delta* [um] to a multiple of the largest """
+
+        delta_star_m = delta_star * pc.MICRON
+        dz_top, z_max = dz_top_frac * delta_star_m.min(), z_max_mult * delta_star_m.max()
+        growth = calculate_layer_growth(dz_top, z_max, self.n_layers)
+
+        self.dz = dz_top * growth ** np.arange(self.n_layers)            # [m]
+        self.z_int = np.concatenate([[0.0], np.cumsum(self.dz)])         # [m]
+        self.z_lay = 0.5 * (self.z_int[1:] + self.z_int[:-1])            # [m]
+
+    def calculate_optical_depths(self, omega_star, delta_star):
+        """ calculates the optical depths (l, i) and the albedo omega of the isotropic scatterers """
+
+        self.omega = np.clip(omega_star, 0.0, MAX_OMEGA)
+        self.one_minus_omega = 1.0 - self.omega
+
+        self.delta_tau = self.dz[None, :] / (delta_star * pc.MICRON)[:, None]
+        self.tau_int = np.concatenate([np.zeros((self.lam.size, 1)), np.cumsum(self.delta_tau, 1)], 1)
+
+    def calculate_layer_coefficients(self):
+        """ returns the exact two-stream reflection, transmission and emission of each layer (l, i) """
+
+        eigenvalue = 2.0 * np.sqrt(self.one_minus_omega)[:, None]
+        R_infinity = (self.omega / (2.0 - self.omega + eigenvalue[:, 0]))[:, None]      # of an infinitely deep layer
+        attenuation = np.exp(-eigenvalue * self.delta_tau)
+        denominator = 1.0 - R_infinity**2 * attenuation**2
+
+        reflection = R_infinity * (1 - attenuation**2) / denominator
+        transmission = (1 - R_infinity**2) * attenuation / denominator
+        emission = (1 - R_infinity) * (-np.expm1(-eigenvalue * self.delta_tau)) / (1 + R_infinity * attenuation)
+
+        return reflection, transmission, emission
+
+    def solve_two_stream(self):
+        """
+        solves the two-stream equations for a unit source in each layer (B_j = 1) and for a unit flux from above (E = 1)
+        returns the fluxes [U_0 .. U_N, D_0 .. D_N] at the N + 1 interfaces as (l, interface, source), with E last
+        """
+
+        reflection, transmission, emission = self.calculate_layer_coefficients()
+        n_lam, N = self.lam.size, self.n_layers
+        n_fluxes = 2 * N + 2
+
+        # columns of U and D in the matrix, and the two rows of each layer
+        layer = np.arange(N)
+        U, D = np.arange(N + 1), N + 1 + np.arange(N + 1)
+        row_up, row_down = 1 + 2 * layer, 2 + 2 * layer
+
+        # each layer reflects, transmits and emits; E enters at the top, and the net flux at the bottom is zero
+        matrix = np.zeros((n_lam, n_fluxes, n_fluxes))
+        matrix[:, 0, D[0]] = 1.0
+        matrix[:, row_up, U[layer]] = 1.0
+        matrix[:, row_up, D[layer]] = -reflection
+        matrix[:, row_up, U[layer + 1]] = -transmission
+        matrix[:, row_down, D[layer + 1]] = 1.0
+        matrix[:, row_down, D[layer]] = -transmission
+        matrix[:, row_down, U[layer + 1]] = -reflection
+        matrix[:, n_fluxes - 1, U[N]] = 1.0
+        matrix[:, n_fluxes - 1, D[N]] = -1.0
+
+        # right-hand sides: one per layer source, and one for E
+        sources = np.zeros((n_lam, n_fluxes, N + 1))
+        sources[:, row_up, layer] = np.pi * emission
+        sources[:, row_down, layer] = np.pi * emission
+        sources[:, 0, N] = 1.0
+
+        return np.linalg.solve(matrix, sources)
+
+    def calculate_absorption(self, fluxes):
+        """ returns the flux absorbed in each layer, the convergence of the net downward flux """
+
+        N = self.n_layers
+        net_down = fluxes[:, N + 1:] - fluxes[:, :N + 1]
+
+        return net_down[:, :-1] - net_down[:, 1:]
+
+    def calculate_scattering_source(self, fluxes):
+        """ returns the scattered source omega J of each layer, J: mean intensity, averaged over the layer's interfaces """
+
+        N = self.n_layers
+        sum_of_streams = fluxes[:, :N + 1] + fluxes[:, N + 1:]
+        omega_over_4pi = (self.omega / (4 * np.pi)).reshape((self.lam.size,) + (1,) * (fluxes.ndim - 1))
+
+        return omega_over_4pi * (sum_of_streams[:, :-1] + sum_of_streams[:, 1:])
+
+    def calculate_source_responses(self, flux_per_source):
+        """ calculates what a unit B_j and a unit E do to the column; returns the absorption per B_j, (l, i, j) """
+
+        N = self.n_layers
+        flux_per_B, flux_per_E = flux_per_source[:, :, :N], flux_per_source[:, :, N]
+
+        # absorption, integrated over each wavelength bin; also as one matrix (i, l j) for the sum over l and j
+        absorption_per_B = self.calculate_absorption(flux_per_B) * self.dlam[:, None, None]
+        self.heating_matrix = absorption_per_B.transpose(1, 0, 2).reshape(N, self.lam.size * N).copy()
+        self.heating_per_E = self.calculate_absorption(flux_per_E) * self.dlam[:, None]                  # (l, i)
+
+        # upward flux at the top and at the bottom; R_diffuse is the reflectance for diffuse light
+        self.U_top_per_B, self.U_bottom_per_B = flux_per_B[:, 0, :].copy(), flux_per_B[:, N, :].copy()   # (l, j)
+        self.R_diffuse, self.U_bottom_per_E = flux_per_E[:, 0].copy(), flux_per_E[:, N].copy()           # (l)
+
+        # scattered source in each layer
+        self.scattering_per_B = self.calculate_scattering_source(flux_per_B)                             # (l, i, j)
+        self.scattering_per_E = self.calculate_scattering_source(flux_per_E)                             # (l, i)
+
+        return absorption_per_B
+
+    def tabulate_heating(self, absorption_per_B, n_T):
+        """ tabulates sum_l absorption_per_B B_l(T), the heating of layer i by layer j, and its slope in T as (j, T, i) """
+
+        N = self.n_layers
+        self.T_table = np.geomspace(T_TABLE_MIN, T_TABLE_MAX, n_T)
+        B, dB_dT = planck.calculate_planck_and_derivative(self.lam, self.T_table)
+
+        absorption_by_source = absorption_per_B.transpose(2, 1, 0).copy()                                # (j, i, l)
+        self.heating_table, self.heating_slope_table = np.empty((N, n_T, N)), np.empty((N, n_T, N))
+        for j in range(N):
+            self.heating_table[j] = (absorption_by_source[j] @ B).T
+            self.heating_slope_table[j] = (absorption_by_source[j] @ dB_dT).T
+
+    def build_conduction_matrix(self, k_cond):
+        """ builds K_cond [W m^-2 K^-1], so that K_cond T is the conductive heating of the layers; k_cond [W m^-1 K^-1] """
+
+        N = self.n_layers
+        conductance = k_cond / np.diff(self.z_lay)
+        upper, lower = np.arange(N - 1), np.arange(1, N)
+
+        self.K_cond = np.zeros((N, N))
+        self.K_cond[upper, upper] -= conductance
+        self.K_cond[upper, lower] += conductance
+        self.K_cond[lower, lower] -= conductance
+        self.K_cond[lower, upper] += conductance
+
+    # ------------------------------------------------------------ response to starlight and temperature
+    def calculate_beam_response(self, cos_incidence, S):
+        """
+        returns what the direct beam S does in lit columns: the equivalent source B_eq (l, j, n), the absorbed flux per
+        layer (i, n), the flux scattered out of the top (l, n) and the flux lost through the bottom (n)
+        B_eq: the Planck function whose emission would equal the light that each layer scatters out of the beam
+        """
+
+        # direct flux at the interfaces, and what each layer removes from it
+        F_beam = cos_incidence * S[:, None, None] * np.exp(-self.tau_int[:, :, None] / cos_incidence)
+        removed = F_beam[:, :-1] - F_beam[:, 1:]
+
+        B_eq = (self.omega / (4 * np.pi * self.one_minus_omega))[:, None, None] * removed / self.delta_tau[:, :, None]
+        heating = self.heating_matrix @ B_eq.reshape(-1, cos_incidence.size) + np.sum(removed * self.dlam[:, None, None], 0)
+        U_top = self.calculate_thermal_flux(B_eq)
+        bottom_leak = np.sum(F_beam[:, -1, :] * self.dlam[:, None], 0)
+
+        return B_eq, heating, U_top, bottom_leak
+
+    def calculate_thermal_flux(self, B):
+        """ returns the upward flux at the top (l, n) of columns with sources B (l, j, n) """
+
+        return (self.U_top_per_B[:, None, :] @ B)[:, 0, :]
+
+    def interpolate_heating(self, T_lay):
+        """
+        interpolates the radiative heating of each layer (i, n) at temperatures T_lay (j, n) from the table, with cubic
+        Hermite polynomials, and returns it with its derivative with respect to T_j, (j, n, i)
+        """
+
+        # position t in [0, 1] between the two nearest temperatures of the table
+        T_table = self.T_table
+        k = (np.log(T_lay / T_table[0]) / np.log(T_table[1] / T_table[0])).astype(int)
+        k = np.clip(k, 0, T_table.size - 2)
+        dT = (T_table[k + 1] - T_table[k])[:, :, None]
+        t = (T_lay - T_table[k])[:, :, None] / dT
+
+        # values and slopes there, (j, n, i)
+        j = np.arange(self.n_layers)[:, None]
+        value_0, value_1 = self.heating_table[j, k], self.heating_table[j, k + 1]
+        slope_0, slope_1 = self.heating_slope_table[j, k], self.heating_slope_table[j, k + 1]
+
+        heating = ((1 + 2 * t) * (1 - t)**2 * value_0 + t * (1 - t)**2 * dT * slope_0
+                   + t**2 * (3 - 2 * t) * value_1 + t**2 * (t - 1) * dT * slope_1)
+        derivative = (6 * t * (t - 1) / dT * (value_0 - value_1) + (3 * t**2 - 4 * t + 1) * slope_0
+                      + (3 * t**2 - 2 * t) * slope_1)
+
+        return heating.sum(axis=0).T, derivative
+
+    def solve_temperature(self, heating, T_guess):
+        """
+        solves radiative heating(T) + heating + K_cond T = 0 for every column at once with Newton's method
+        heating: from the starlight, other facets and the interior [W m^-2], (i, n); T_guess [K], (i, n)
+        """
+
+        T_lay, total_heating = T_guess.copy(), heating.sum(axis=0)
+        active = np.arange(heating.shape[1])
+
+        for _ in range(N_NEWTON_MAX):
+
+            # drop the columns that have converged
+            radiative, derivative = self.interpolate_heating(T_lay[:, active])
+            residual = radiative + heating[:, active] + self.K_cond @ T_lay[:, active]
+            unconverged = np.max(np.abs(residual), axis=0) >= NEWTON_TOLERANCE * total_heating[active]
+            if not unconverged.any():
+                break
+            active, residual = active[unconverged], residual[:, unconverged]
+
+            # take one limited step in the others
+            jacobian = derivative[:, unconverged].transpose(1, 2, 0) + self.K_cond             # (n, i, j)
+            step = np.linalg.solve(jacobian, -residual.T[:, :, None])[:, :, 0].T
+            max_step = MAX_NEWTON_STEP * T_lay[:, active]
+            T_lay[:, active] += np.clip(step, -max_step, max_step)
+
+        else:
+            warnings.warn(f"Newton not converged in {active.size} column(s) (max|res|/F = "
+                          f"{np.max(np.abs(residual) / total_heating[active]):.2e})")
+
+        if T_lay.min() < self.T_table[0] or T_lay.max() > self.T_table[-1]:
+            warnings.warn(f"T = {T_lay.min():.1f}-{T_lay.max():.1f} K is outside the tabulated "
+                          f"{self.T_table[0]:.0f}-{self.T_table[-1]:.0f} K")
+
+        return T_lay
+
+    # ------------------------------------------------------------ what the observer sees
+    def calculate_emergent_intensity(self, cos_incidence, S, B, B_eq, E_thermal, E_stellar, backscatter=None):
+        """
+        returns the intensity [W m^-2 sr^-1 um^-1] leaving lit columns back toward the star (exit cosine = cos_incidence),
+        thermal and stellar photons separately, each (l, n)
+        E_thermal, E_stellar: parts of E (l, n); backscatter: from scattering.build_backscatter, None is isotropic scattering
+        """
+
+        # share of each layer's source, and of the light coming up through the bottom, that leaves along the line of sight
+        layer_weight = (np.exp(-self.tau_int[:, :-1, None] / cos_incidence)
+                        - np.exp(-self.tau_int[:, 1:, None] / cos_incidence))
+        bottom_weight = np.exp(-self.tau_int[:, -1, None] / cos_incidence) / np.pi
+        tau_bottom = self.tau_int[:, -1, None]
+
+        def calculate_diffuse_source(B_source, E):
+            """ returns the scattered source of the layers (l, i, n) and the upward flux at the bottom (l, n) """
+            scattered = self.scattering_per_B @ B_source + self.scattering_per_E[:, :, None] * E[:, None, :]
+            U_bottom = (self.U_bottom_per_B[:, None, :] @ B_source)[:, 0, :] + self.U_bottom_per_E[:, None] * E
+            return scattered, U_bottom
+
+        # thermal photons: emitted by the layers, or scattered by them
+        scattered, U_bottom = calculate_diffuse_source(B, E_thermal)
+        I_thermal = np.sum((self.one_minus_omega[:, None, None] * B + scattered) * layer_weight, 1) + U_bottom * bottom_weight
+
+        # stellar photons with isotropic scattering: multiple scattering, plus the exact single scattering
+        if backscatter is None:
+            scattered, U_bottom = calculate_diffuse_source(B_eq, E_stellar)
+            single = self.omega[:, None] * S[:, None] / (8 * np.pi) * (-np.expm1(-2 * tau_bottom / cos_incidence))
+            return I_thermal, np.sum(scattered * layer_weight, 1) + U_bottom * bottom_weight + single
+
+        # otherwise keep the beam's multiple scattering (coherent backscatter) apart from the other facets' light (no surge)
+        I_multiple = (np.sum((self.scattering_per_B @ B_eq) * layer_weight, 1)
+                      + (self.U_bottom_per_B[:, None, :] @ B_eq)[:, 0, :] * bottom_weight)
+        I_pool = (np.sum(self.scattering_per_E[:, :, None] * E_stellar[:, None, :] * layer_weight, 1)
+                  + self.U_bottom_per_E[:, None] * E_stellar * bottom_weight)
+
+        # single scattering with the phase function and the surge, which N_S = 1 + B_S0 M keeps from adding energy
+        boost = np.reshape(backscatter["single_scattering"], (-1, 1))
+        if backscatter["surge_gain_table"] is not None:
+            M = np.interp(cos_incidence, *backscatter["surge_gain_table"])
+            boost = boost / (1.0 + np.reshape(backscatter["B_S0"], (-1, 1)) * M[None, :])
+        tau_true = tau_bottom * backscatter["tau_scale"][:, None]
+        I_single = backscatter["omega"][:, None] * boost * S[:, None] / (8 * np.pi) * (-np.expm1(-2 * tau_true / cos_incidence))
+
+        return I_thermal, I_multiple * backscatter["multiple_scattering"][:, None] + I_pool + I_single
+
+
+def build_regolith_response(params, lam, dlam, omega_star, delta_star):
+    """ builds the column response for a parameter set; lam, dlam, delta_star [um] """
+
+    return RegolithResponse(lam, dlam, omega_star, delta_star, params["k_cond"], params["n_layers"], params["dz_top_frac"],
+                            params["z_max_mult"])

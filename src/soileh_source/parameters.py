@@ -1,0 +1,50 @@
+""" default parameters of a soileh run, and the check of their names """
+
+PARAMS = dict(                # units and meaning: README.md
+    stellar_file=None,        # col 1 wavelength [um], col 2 F_lambda at the stellar surface
+    stellar_flux_scale=1e-6,  # col 2 -> W m^-2 um^-1
+    optics_file=None,         # col 1 wavelength [um], col 2 omega*, col 3 delta* [um]
+
+    Rstar=0.439,              # [R_sun]
+    Rp=1.24,                  # [R_earth]
+    a=0.02933,                # [AU]
+    k_cond=1e-3,              # [W m^-1 K^-1]
+    T_int=0.0,                # [K]
+
+    rms=30.0,                 # one-directional RMS slope [deg]; 0 = smooth sphere
+    rerad=True,               # radiative exchange between facets
+
+    lam_min=0.2, lam_max=200.0, n_lam=1600,          # [um], log-spaced
+    n_layers=80, dz_top_frac=0.05, z_max_mult=10.0,  # depth grid
+    n_mu=7, n_theta=8, n_phi=8,                      # disk nodes, facet tilt and azimuth bins
+
+    phase_b=0.0,              # Hapke double Henyey-Greenstein b; 0 = isotropic
+    phase_c=None,             # c in [-1, 1], c > 0 backscattering; None = hockey stick c(b)
+    shoe_B0=None,             # shadow-hiding amplitude; None = from shoe_S0; 0 = off
+    shoe_S0=0.053,            # S(0) of Hapke 1986 Eq. 53 (Fresnel, n = 1.6): B_S0 = min(1, S0 / (omega p(0)))
+    porosity=0.7,             # porosity at the surface; sets h_S
+    shoe_Y=1.0,               # size-distribution factor, h_S = -(3/8) Y ln(porosity)
+    shoe_h=None,              # [rad]; None = from porosity and shoe_Y
+    shoe_conserve=True,       # surge redistributes single scattering (energy conserved); False = additive
+    cboe_B0=0.0,              # coherent-backscatter amplitude
+    cboe_h=None,              # [rad]; None = lambda omega* / (4 pi delta*)
+    phase_angle=None,         # [deg]; None = first contact
+    finite_star=True,         # average the surge over the stellar disk
+    ld_u=0.0,                 # linear limb darkening in that average
+
+    melt_T=None,              # [K] solidus; disk points whose regolith exceeds it become melt or glass (README.md, "Melt"); None = off
+    melt_test="column",       # what must exceed melt_T: "column" (hottest layer) or "surface" (top layer), facet-mean profile
+    melt_replace=True,        # False = report the melt fractions only
+    melt_n=1.6,               # refractive index of the melt or glass (Fresnel reflection and emissivity)
+
+    return_albedos=True,      # also return A_g (zero phase), A_s(lambda), A_B and A_obs; writes {prefix}_albedo.txt
+    out_prefix=None,          # path prefix for the output files; None = no files
+)
+
+
+def check_parameter_names(params):
+    """ raises an error if params has a name that PARAMS doesn't, e.g. a typo or an old name """
+
+    unknown = sorted(set(params) - set(PARAMS))
+    if unknown:
+        raise ValueError(f"unknown parameter(s): {', '.join(unknown)}; see PARAMS in README.md for the valid names")
