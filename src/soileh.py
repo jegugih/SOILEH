@@ -11,6 +11,9 @@ email: jih@stsci.edu
 
 I acknowledge the use of Claude by Anthropic, which helped me write this code and its docstrings and README.
 """
+import os
+from concurrent.futures import ThreadPoolExecutor
+
 import numpy as np
 
 # the scripts reach all modules through this file, e.g. so.read, so.pc and so.PARAMS
@@ -54,13 +57,15 @@ def run_soileh(params, response=None, verbose=True):
         return disk_point.solve_disk_point(response, facet_grid, mu0, system["S"], system["F_int"], params["rerad"],
                                            backscatter, params["return_albedos"], backscatter_zero_phase)
 
-    # solve the disk points, then replace those above the solidus by melt
+    # solve the disk points in parallel threads (NumPy releases the GIL), then replace those above the solidus by melt
     mu, mu_weight = grids.make_gauss_nodes(params["n_mu"])
-    disk_points = [solve_regolith(mu0) for mu0 in mu]
-    melt = None
-    if params["melt_T"] is not None:
-        mu, mu_weight, disk_points, melt = melting.apply_melt(params, response, mu, mu_weight, disk_points, solve_regolith,
-                                                              system["S"], system["F_int"])
+    n_threads = params["n_threads"] or min(params["n_mu"], os.cpu_count())
+    with ThreadPoolExecutor(n_threads) as threads:
+        disk_points = list(threads.map(solve_regolith, mu))
+        melt = None
+        if params["melt_T"] is not None:
+            mu, mu_weight, disk_points, melt = melting.apply_melt(params, response, mu, mu_weight, disk_points, solve_regolith,
+                                                                  system["S"], system["F_int"], threads.map)
 
     # sum over the disk
     F_thermal, F_reflected, A_g_glint = observables.calculate_planet_flux(mu, mu_weight, disk_points, melt, alpha, system["S"])

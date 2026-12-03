@@ -17,6 +17,7 @@ PARAMS = dict(                # units and meaning: README.md
     lam_min=0.2, lam_max=200.0, n_lam=1600,          # [um], log-spaced
     n_layers=80, dz_top_frac=0.05, z_max_mult=10.0,  # depth grid
     n_mu=7, n_theta=8, n_phi=8,                      # disk nodes, facet tilt and azimuth bins
+    n_threads=None,           # disk points solved at once, in threads; None = n_mu, up to the number of cores
 
     phase_b=0.0,              # Hapke double Henyey-Greenstein b; 0 = isotropic
     phase_c=None,             # c in [-1, 1], c > 0 backscattering; None = hockey stick c(b)

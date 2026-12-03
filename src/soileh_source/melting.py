@@ -183,10 +183,11 @@ def make_split_nodes(mu_edge, n_mu):
             np.r_[np.zeros(n_mu, dtype=bool), np.ones(n_mu, dtype=bool)])
 
 
-def apply_melt(params, response, mu, mu_weight, disk_points, solve_regolith, S, F_int):
+def apply_melt(params, response, mu, mu_weight, disk_points, solve_regolith, S, F_int, map_points=map):
     """
     replaces the cap around the substellar point where the regolith exceeds melt_T by melt
     solve_regolith(mu0): solves a disk point of regolith; returns the new nodes, weights and disk points, and the diagnostics
+    map_points: applies solve_regolith to several mu0 in order, e.g. the map of a thread pool
     """
 
     T_solidus, n, test = params["melt_T"], params["melt_n"], params["melt_test"]
@@ -222,7 +223,8 @@ def apply_melt(params, response, mu, mu_weight, disk_points, solve_regolith, S, 
     mu_liquid = 1.0
     if is_replaced:
         mu, mu_weight, replaced = make_split_nodes(mu_edge, mu.size)
-        disk_points = [solve_melt_point(response, mu0, S, F_int, n, params["return_albedos"]) if melted else solve_regolith(mu0)
+        regolith_points = map_points(solve_regolith, mu[~replaced])
+        disk_points = [solve_melt_point(response, mu0, S, F_int, n, params["return_albedos"]) if melted else next(regolith_points)
                        for mu0, melted in zip(mu, replaced)]
         mu_liquid = find_liquid_edge(mu_edge, T_solidus, calculate_temperature)
 
