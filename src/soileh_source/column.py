@@ -303,7 +303,8 @@ class RegolithResponse:
         removed = F_beam[:, :-1] - F_beam[:, 1:]
 
         B_eq = (self.omega / (4 * np.pi * self.one_minus_omega))[:, None, None] * removed / self.delta_tau[:, :, None]
-        heating = self.heating_matrix @ B_eq.reshape(-1, cos_incidence.size) + np.sum(removed * self.dlam[:, None, None], 0)
+        heating = (self.heating_matrix @ B_eq.reshape(self.lam.size * self.n_layers, cos_incidence.size)
+                   + np.sum(removed * self.dlam[:, None, None], 0))
         U_top = self.calculate_thermal_flux(B_eq)
         bottom_leak = np.sum(F_beam[:, -1, :] * self.dlam[:, None], 0)
 
@@ -421,6 +422,25 @@ class RegolithResponse:
         I_single = backscatter["omega"][:, None] * boost * S[:, None] / (8 * np.pi) * (-np.expm1(-2 * tau_true / cos_incidence))
 
         return I_thermal, I_multiple * backscatter["multiple_scattering"][:, None] + I_pool + I_single
+
+    def calculate_exit_response(self, exit_cosines):
+        """
+        returns the intensity leaving the top along each exit cosine, per unit source, for an observer away from the star:
+        per unit B_j of emission (l, e, j), per unit B_j of light scattered out of the beam (l, e, j), per unit E (l, e)
+        it doesn't depend on the column, so one serves every column and disk point
+        """
+
+        # share of each layer's source, and of the light coming up through the bottom, that leaves along each exit cosine
+        attenuation = np.exp(-self.tau_int[:, None, :] / exit_cosines[None, :, None])                     # (l, e, i + 1)
+        layer_weight = attenuation[:, :, :-1] - attenuation[:, :, 1:]
+        bottom_weight = attenuation[:, :, -1] / np.pi
+
+        # what the layers scatter of a unit source in layer j and of a unit diffuse flux from above, then the emission itself
+        scattered_per_B = layer_weight @ self.scattering_per_B + bottom_weight[:, :, None] * self.U_bottom_per_B[:, None, :]
+        emitted_per_B = scattered_per_B + self.one_minus_omega[:, None, None] * layer_weight
+        per_E = np.sum(layer_weight * self.scattering_per_E[:, None, :], axis=2) + bottom_weight * self.U_bottom_per_E[:, None]
+
+        return dict(emitted_per_B=emitted_per_B, scattered_per_B=scattered_per_B, per_E=per_E)
 
 
 def build_regolith_response(params, lam, dlam, omega_star, delta_star):

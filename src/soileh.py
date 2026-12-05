@@ -24,6 +24,7 @@ from soileh_source import facets
 from soileh_source import grids
 from soileh_source import melting
 from soileh_source import observables
+from soileh_source import phase_curve
 from soileh_source import phys_const as pc
 from soileh_source import planck
 from soileh_source import read
@@ -75,6 +76,13 @@ def run_soileh(params, response=None, verbose=True, check_response=True):
             mu, mu_weight, disk_points, melt = melting.apply_melt(params, response, mu, mu_weight, disk_points, solve_regolith,
                                                                   system["S"], system["F_int"], threads.map)
 
+        # the same disk points seen from each phase angle of a phase curve
+        observed_phases = None
+        if params["phase_angles"] is not None:
+            observed_phases = phase_curve.calculate_phase_curve(params, response, facet_grid, mu, mu_weight, disk_points, melt,
+                                                                system, F_star, backscatter, theta_star, solve_regolith,
+                                                                threads.map)
+
     # sum over the disk
     F_thermal, F_reflected, A_g_glint = observables.calculate_planet_flux(mu, mu_weight, disk_points, melt, alpha, system["S"])
     F_planet = F_thermal + F_reflected
@@ -90,7 +98,7 @@ def run_soileh(params, response=None, verbose=True, check_response=True):
                beaming=np.sum(F_planet * dlam) / (2.0 / 3.0 * system["S_bol"] + system["F_int"]),
                energy_ratio=np.array([point["energy_ratio"] for point in disk_points]),
                mu=mu, wmu=mu_weight, disk_points=disk_points, z=response.z_lay, facet_grid=facet_grid, response=response,
-               alpha=alpha, theta_star=theta_star, backscatter=backscatter, melt=melt)
+               alpha=alpha, theta_star=theta_star, backscatter=backscatter, melt=melt, phase_curve=observed_phases)
     if params["return_albedos"]:
         out.update(observables.calculate_albedos(mu, mu_weight, disk_points, F_reflected, A_g_glint, system, dlam))
 

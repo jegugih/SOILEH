@@ -230,9 +230,34 @@ def build_backscatter(params, lam, omega_star, delta_star, alpha, theta_star):
     if has_surge and params["shoe_conserve"]:
         surge_gain_table = (SURGE_GAIN_COSINES, calculate_surge_gain(SURGE_GAIN_COSINES, b, c, 1.0, h_S) - 1.0)
 
+    # amplitude and width of the coherent backscatter
+    B_C0 = float(params["cboe_B0"])
+    if params["cboe_h"] is None:
+        h_C = lam * omega_star / (4 * np.pi * delta_star)
+    else:
+        h_C = np.full(lam.size, float(params["cboe_h"]))
+
+    # then the averages at the observer's phase angle
+    backscatter = dict(omega=omega, tau_scale=1.0 / (1.0 - omega * asymmetry), single_scattering_zero_phase=p_zero * (1.0 + B_S0),
+                       surge_gain_table=surge_gain_table, b=b, c=c, B_S0=B_S0, h_S=h_S, B_C0=B_C0, h_C=h_C)
+    backscatter["single_scattering"], backscatter["multiple_scattering"] = calculate_phase_averages(
+        backscatter, alpha, theta_star, params["finite_star"], params["ld_u"])
+
+    return backscatter
+
+
+def calculate_phase_averages(backscatter, alpha, theta_star, finite_star=True, ld_u=0.0):
+    """
+    returns the single scattering <p (1 + B_S0 B_S)> and the multiple scattering <1 + B_C0 B_C> at phase angle alpha [rad],
+    averaged over the stellar disk if finite_star; backscatter: from build_backscatter, for b, c and the surge parameters
+    """
+
+    b, c, B_S0, h_S, B_C0, h_C = (backscatter[key] for key in ("b", "c", "B_S0", "h_S", "B_C0", "h_C"))
+    has_surge = bool(np.any(B_S0 > 0))
+
     # phase angles of the light: the stellar disk, or a point star
-    if params["finite_star"] and theta_star > 0:
-        g, g_weight, _ = make_stellar_disk_nodes(alpha, theta_star, params["ld_u"])
+    if finite_star and theta_star > 0:
+        g, g_weight, _ = make_stellar_disk_nodes(alpha, theta_star, ld_u)
     else:
         g, g_weight = np.array([alpha]), np.ones(1)
 
@@ -242,18 +267,11 @@ def build_backscatter(params, lam, omega_star, delta_star, alpha, theta_star):
     single_scattering = float(g_weight @ p) + B_S0 * mean_surge
 
     # coherent backscatter, on the multiple scattering
-    B_C0 = float(params["cboe_B0"])
-    if params["cboe_h"] is None:
-        h_C = lam * omega_star / (4 * np.pi * delta_star)
-    else:
-        h_C = np.full(lam.size, float(params["cboe_h"]))
-    multiple_scattering = np.ones(lam.size)
+    multiple_scattering = np.ones(h_C.size)
     if B_C0:
         multiple_scattering = 1.0 + B_C0 * (coherent_backscatter_function(g[None, :], h_C[:, None]) @ g_weight)
 
-    return dict(omega=omega, tau_scale=1.0 / (1.0 - omega * asymmetry), single_scattering=single_scattering,
-                single_scattering_zero_phase=p_zero * (1.0 + B_S0), multiple_scattering=multiple_scattering,
-                surge_gain_table=surge_gain_table, b=b, c=c, B_S0=B_S0, h_S=h_S, B_C0=B_C0, h_C=h_C)
+    return single_scattering, multiple_scattering
 
 
 def build_backscatter_for_run(params, lam, omega_star, delta_star, alpha, theta_star):

@@ -96,6 +96,16 @@ def print_disk_points(out):
               f"energy out/in = {point['energy_ratio']:.5f}  bottom leak = {point['bottom_leak']:.1e}")
 
 
+def print_phase_curve(out):
+    """ prints the planet's bolometric flux at each phase angle, in units of the zero-albedo bare-rock dayside's """
+
+    curve = out["phase_curve"]
+    bolometric = curve["Fp"] @ out["dlam"] / (2.0 / 3.0 * out["S_bol"] + out["F_int"])
+
+    print("[phase curve] F_p / (2/3 S + F_int) at " + ", ".join(f"{angle:g}" for angle in curve["phase_angle"]) + " deg: "
+          + ", ".join(f"{value:.4f}" for value in bolometric))
+
+
 def print_summary(params, out):
     """ prints the summary of a run """
 
@@ -106,6 +116,8 @@ def print_summary(params, out):
         print(f"[albedo] Bond albedo A_B = {out['A_B']:.4f}")
     if out["melt"] is not None:
         print(f"[melt] {make_melt_summary(out['melt'])}")
+    if out["phase_curve"] is not None:
+        print_phase_curve(out)
     print(f"[disk] rms = {params['rms']:g}, rerad = {params['rerad']}: F_p / (2/3 S + F_int) = {out['beaming']:.4f}, "
           f"energy out/in = {out['energy_ratio'].min():.6f}-{out['energy_ratio'].max():.6f}, "
           f"area ratio = {out['facet_grid'].area_ratio:.3f}")
@@ -130,6 +142,20 @@ def write_albedos(prefix, header, out):
                       "A_g: geometric albedo, zero phase, point star; A_s: spherical albedo; A_obs: depth_reflected (a / Rp)^2 at "
                       f"the observer's phase angle ({np.degrees(out['alpha']):.4f} deg); reflected photons only\n"
                       "lambda_um  A_g  A_s  A_obs")
+
+
+def write_phase_curve(prefix, header, out):
+    """ writes {prefix}_phase_curve.txt: (Rp/R*)^2 Fp/F* toward an observer at each phase angle, in all, thermal and reflected """
+
+    curve = out["phase_curve"]
+    names = [f"{part}_{angle:g}deg" for part in ("all", "thermal", "reflected") for angle in curve["phase_angle"]]
+    night_side = "heated by T_int" if curve["night_side"] else "dark"
+    glint = ", ".join(f"{angle:g}" for angle in curve["phase_angle"][curve["glint"]]) or "none"
+
+    np.savetxt(prefix + "_phase_curve.txt",
+               np.column_stack([out["lam"], curve["flux_ratio"].T, curve["flux_ratio_thermal"].T, curve["flux_ratio_reflected"].T]),
+               fmt="%.6e", header=header + f"\nphase curve: (Rp/R*)^2 Fp/F* toward an observer at each phase angle [deg]; night side "
+                                    f"{night_side}; melt glint at {glint} deg\nlambda_um  " + "  ".join(names))
 
 
 def write_temperature_profiles(prefix, out):
@@ -163,3 +189,5 @@ def write_outputs(params, out):
         write_albedos(prefix, header, out)
     write_temperature_profiles(prefix, out)
     write_columns(prefix, out)
+    if out["phase_curve"] is not None:
+        write_phase_curve(prefix, header, out)

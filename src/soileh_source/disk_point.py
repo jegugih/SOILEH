@@ -139,7 +139,8 @@ def solve_disk_point(response, facet_grid, mu0, S, F_int=0.0, rerad=True, backsc
     I_thermal, I_reflected = calculate_visible_intensity(backscatter)
     point = dict(columns, I_thermal=I_thermal, I_reflected=I_reflected, T=T_lay, energy_ratio=energy_out / energy_in,
                  bottom_leak=np.sum(area[lit] * bottom_leak) / energy_in, U_pool=U_pool_thermal + U_pool_stellar,
-                 n_pool_iterations=n_pool_iterations, pool_change=pool_change)
+                 U_pool_thermal=U_pool_thermal, U_pool_stellar=U_pool_stellar, n_pool_iterations=n_pool_iterations,
+                 pool_change=pool_change)
 
     # for the albedos
     if return_albedos:
