@@ -56,6 +56,8 @@ def make_header(params, out):
               f"rerad = {params['rerad']}, "
               f"n_mu = {params['n_mu']}, n_theta = {params['n_theta']}, n_phi = {params['n_phi']}; "
               f"beaming = {out['beaming']:.5f}, area ratio = {out['facet_grid'].area_ratio:.5f}")
+    if out["response"].exact_angles:
+        header += "; column radiation exact in angle (exact_angles = True)"
     if out["melt"] is not None:
         header += "; " + make_melt_summary(out["melt"])
     if out["backscatter"] is not None:

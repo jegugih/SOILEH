@@ -1,5 +1,6 @@
 """
-radiative-conductive solver of one regolith column: two-stream equations with isotropic scattering, hemispheric mean 1/2
+radiative-conductive solver of one regolith column: two-stream equations with isotropic scattering, hemispheric mean 1/2,
+or with exact_angles the exact angular solution for isotropic scattering (README.md, "Two streams against exact angles")
 a fork of RegolithColumn in ../regolith_rt/examples/regolith_eclipse_example.py
 
 symbols: U, D upward and downward diffuse flux [W m^-2 um^-1]; E = D at the top; B Planck function [W m^-2 sr^-1 um^-1]
@@ -45,19 +46,25 @@ def calculate_layer_growth(dz_top, z_max, n_layers):
 
 class RegolithResponse:
     """
-    stores the linear radiative response of a column, which depends on the optics, the grids and k_cond only, so that
-    all facets share it: the fluxes and heating per unit source, and the heating tabulated in temperature
+    stores the linear radiative response of a column, which depends on the optics, the grids, k_cond and the treatment of
+    angles only, so that all facets share it: the fluxes and heating per unit source, and the heating tabulated in temperature
+    exact_angles: the radiation field exact in angle instead of from the two-stream equations
     """
 
-    def __init__(self, lam, dlam, omega_star, delta_star, k_cond, n_layers=80, dz_top_frac=0.05, z_max_mult=10.0, n_T=200):
+    def __init__(self, lam, dlam, omega_star, delta_star, k_cond, n_layers=80, dz_top_frac=0.05, z_max_mult=10.0, n_T=200,
+                 exact_angles=False):
 
         self.lam, self.dlam, self.n_layers = lam, dlam, n_layers         # [um], [um]
+        self.exact_angles = bool(exact_angles)
 
         self.build_depth_grid(delta_star, dz_top_frac, z_max_mult)
         self.calculate_optical_depths(omega_star, delta_star)
-        flux_per_source = self.solve_two_stream()
-        absorption_per_B = self.calculate_source_responses(flux_per_source)
-        del flux_per_source                                              # large; frees memory for the table
+        if self.exact_angles:
+            absorption_per_B = self.calculate_exact_responses()
+        else:
+            flux_per_source = self.solve_two_stream()
+            absorption_per_B = self.calculate_source_responses(flux_per_source)
+            del flux_per_source                                          # large; frees memory for the table
         self.tabulate_heating(absorption_per_B, n_T)
         self.build_conduction_matrix(k_cond)
 
@@ -166,6 +173,61 @@ class RegolithResponse:
         # scattered source in each layer
         self.scattering_per_B = self.calculate_scattering_source(flux_per_B)                             # (l, i, j)
         self.scattering_per_E = self.calculate_scattering_source(flux_per_E)                             # (l, i)
+
+        return absorption_per_B
+
+    def calculate_exact_responses(self):
+        """
+        calculates what a unit B_j and a unit E do to the column, as calculate_source_responses, with the radiation field
+        exact in angle; returns the absorption per B_j, (l, i, j)
+        the mean intensity in layer i from a unit source in layer j (Lambda) comes from E3 of the distances between the layers'
+        interfaces, and the zero net flux at the bottom is a mirror; the source S = (1 - omega) B + omega J then solves
+        (1 - omega Lambda) S = (1 - omega) B
+        """
+
+        from scipy.special import expn                                   # only here, so that soileh needs scipy only for this
+
+        tau, N = self.tau_int, self.n_layers
+        omega, dtau = self.omega[:, None], self.delta_tau
+        identity = np.eye(N)
+
+        # E3 of the optical distance between interfaces a and b, straight and by way of the mirror at the bottom, (l, a, b)
+        straight = expn(3, np.abs(tau[:, :, None] - tau[:, None, :]))
+        mirrored = expn(3, 2 * tau[:, -1:, None] - tau[:, :, None] - tau[:, None, :])
+
+        def combine(E3):
+            """ returns E3(i+1, j) - E3(i+1, j+1) - E3(i, j) + E3(i, j+1), (l, i, j) """
+            return E3[:, 1:, :-1] - E3[:, 1:, 1:] - E3[:, :-1, :-1] + E3[:, :-1, 1:]
+
+        # mean intensity in each layer per unit source in each layer, and per unit diffuse flux E from above
+        Lambda = (combine(straight) - combine(mirrored)) / (2 * dtau[:, :, None]) + identity
+        top_weight = straight[:, 0, :-1] - straight[:, 0, 1:] + mirrored[:, 0, 1:] - mirrored[:, 0, :-1]      # (l, i)
+        bottom_weight = straight[:, N, 1:] - straight[:, N, :-1]
+        J_incident = top_weight / (2 * np.pi * dtau)
+        del straight, mirrored                                           # large; frees memory for the solve
+
+        # sources S = (1 - omega) B + omega J, for a unit B_j and for a unit E
+        matrix = identity - omega[:, :, None] * Lambda
+        S_per_B = np.linalg.solve(matrix, (1 - omega)[:, :, None] * identity)                           # (l, i, j)
+        S_per_E = np.linalg.solve(matrix, (omega * J_incident)[:, :, None])[:, :, 0]                    # (l, i)
+        J_per_B = Lambda @ S_per_B
+        J_per_E = J_incident + (Lambda @ S_per_E[:, :, None])[:, :, 0]
+
+        # heating 4 pi (1 - omega) dtau (J - B), integrated over each wavelength bin; also as one matrix (i, l j)
+        absorption = 4 * np.pi * (1 - omega) * dtau
+        absorption_per_B = absorption[:, :, None] * (J_per_B - identity) * self.dlam[:, None, None]
+        self.heating_matrix = absorption_per_B.transpose(1, 0, 2).reshape(N, self.lam.size * N).copy()
+        self.heating_per_E = absorption * J_per_E * self.dlam[:, None]
+
+        # fluxes up out of the top and down onto the bottom: 2 pi sum of S times the E3 weights, and E's own share
+        self.U_top_per_B = 2 * np.pi * np.einsum("li,lij->lj", top_weight, S_per_B)
+        self.U_bottom_per_B = 2 * np.pi * np.einsum("li,lij->lj", bottom_weight, S_per_B)
+        self.R_diffuse = 2 * np.pi * np.sum(top_weight * S_per_E, axis=1) + 2 * expn(3, 2 * tau[:, -1])
+        self.U_bottom_per_E = 2 * np.pi * np.sum(bottom_weight * S_per_E, axis=1) + 2 * expn(3, tau[:, -1])
+
+        # scattered source in each layer
+        self.scattering_per_B = S_per_B - (1 - omega)[:, :, None] * identity
+        self.scattering_per_E = S_per_E
 
         return absorption_per_B
 
@@ -330,4 +392,4 @@ def build_regolith_response(params, lam, dlam, omega_star, delta_star):
     """ builds the column response for a parameter set; lam, dlam, delta_star [um] """
 
     return RegolithResponse(lam, dlam, omega_star, delta_star, params["k_cond"], params["n_layers"], params["dz_top_frac"],
-                            params["z_max_mult"])
+                            params["z_max_mult"], exact_angles=params["exact_angles"])

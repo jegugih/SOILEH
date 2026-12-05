@@ -47,6 +47,9 @@ def run_soileh(params, response=None, verbose=True):
     # build what all disk points share: the column response, the facets and the corrections to the reflected light
     if response is None:
         response = column.build_regolith_response(params, lam, dlam, omega_star, delta_star)
+    elif response.exact_angles != bool(params["exact_angles"]):
+        raise ValueError(f"the response was built with exact_angles = {response.exact_angles}, the parameters ask for "
+                         f"{params['exact_angles']}")
     facet_grid = facets.FacetGrid(params["rms"], params["n_theta"], params["n_phi"])
     system = observables.calculate_system(params, F_star, dlam)
     alpha, theta_star = scattering.calculate_eclipse_geometry(params)

@@ -16,6 +16,7 @@ PARAMS = dict(                # units and meaning: README.md
 
     lam_min=0.2, lam_max=200.0, n_lam=1600,          # [um], log-spaced
     n_layers=80, dz_top_frac=0.05, z_max_mult=10.0,  # depth grid
+    exact_angles=False,       # column radiation exact in angle (isotropic scattering) instead of two-stream; ~2 s more per response
     n_mu=7, n_theta=8, n_phi=8,                      # disk nodes, facet tilt and azimuth bins
     n_threads=None,           # disk points solved at once, in threads; None = n_mu, up to the number of cores
 
