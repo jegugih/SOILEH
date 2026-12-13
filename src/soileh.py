@@ -12,6 +12,7 @@ email: jih@stsci.edu
 I acknowledge the use of Claude by Anthropic, which helped me write this code and its docstrings and README.
 """
 import os
+import warnings
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
@@ -31,13 +32,18 @@ from soileh_source import write
 from soileh_source.parameters import PARAMS, check_parameter_names
 
 
-def run_soileh(params, response=None, verbose=True):
+def run_soileh(params, response=None, verbose=True, check_response=True):
     """
     runs soileh for params (start from dict(PARAMS, ...)) and returns the spectrum and diagnostics (keys in README.md)
-    response: a RegolithResponse to reuse between models with the same optics, grids and k_cond
+    response: a RegolithResponse to reuse between models with the same optics, grids and column parameters
+    check_response: False accepts a response built from something else, e.g. optics that are not in a file
     """
 
     check_parameter_names(params)
+    if params["strict"]:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", column.ConvergenceWarning)
+            return run_soileh(dict(params, strict=False), response, verbose, check_response)
 
     # read the star and the regolith optics onto the wavelength grid [um]
     lam, dlam, lam_edges = grids.make_wavelength_grid(params)
@@ -47,9 +53,8 @@ def run_soileh(params, response=None, verbose=True):
     # build what all disk points share: the column response, the facets and the corrections to the reflected light
     if response is None:
         response = column.build_regolith_response(params, lam, dlam, omega_star, delta_star)
-    elif response.exact_angles != bool(params["exact_angles"]):
-        raise ValueError(f"the response was built with exact_angles = {response.exact_angles}, the parameters ask for "
-                         f"{params['exact_angles']}")
+    elif check_response:
+        column.check_response(response, params, lam, omega_star, delta_star)
     facet_grid = facets.FacetGrid(params["rms"], params["n_theta"], params["n_phi"])
     system = observables.calculate_system(params, F_star, dlam)
     alpha, theta_star = scattering.calculate_eclipse_geometry(params)
@@ -79,6 +84,8 @@ def run_soileh(params, response=None, verbose=True):
                                              for F in (F_planet, F_thermal, F_reflected)]
     out = dict(lam=lam, dlam=dlam, depth=depth, depth_thermal=depth_thermal, depth_reflected=depth_reflected, Fp=F_planet,
                Tb=planck.calculate_brightness_temperature(lam, F_planet / np.pi),
+               Tb_thermal=planck.calculate_brightness_temperature(lam, F_thermal / np.pi),
+               beaming_thermal=np.sum(F_thermal * dlam) / (2.0 / 3.0 * system["S_bol"] + system["F_int"]),
                Fstar=F_star, ssa=omega_star, delta=delta_star, T_max=system["T_max"], S_bol=system["S_bol"], F_int=system["F_int"],
                beaming=np.sum(F_planet * dlam) / (2.0 / 3.0 * system["S_bol"] + system["F_int"]),
                energy_ratio=np.array([point["energy_ratio"] for point in disk_points]),

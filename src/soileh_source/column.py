@@ -24,10 +24,30 @@ T_TABLE_MIN, T_TABLE_MAX = 15.0, 4000.0         # temperatures covered, in K
 N_BISECTIONS = 200                              # steps of the bisection for the growth factor of the layers
 LOG_GROWTH_MIN, LOG_GROWTH_MAX = -30.0, np.log(2.0)    # its bracket, in log(growth - 1)
 
+# depth of the column
+DEPTH_MARGIN = 5.0                              # depth in diffusion lengths delta* / (2 sqrt(1 - omega*)) that diffuse light needs
+AUTO_Z_MAX_MULT_MIN = 20.0                      # least depth, in the largest delta*, that z_max_mult = None picks
+MIN_ONE_MINUS_OMEGA = 1e-6
+
 # Newton iteration for the temperatures
 NEWTON_TOLERANCE = 1e-7                         # largest residual, relative to the column's total heating
 N_NEWTON_MAX = 200
 MAX_NEWTON_STEP = 0.2                           # largest change per step, relative to T
+
+
+class ConvergenceWarning(UserWarning):
+    """ warns of a solution that didn't converge or left the tabulated range; an error with the parameter strict """
+
+
+def calculate_z_max_mult(omega_star, delta_star):
+    """
+    returns the column depth, in units of the largest delta*, that is thick to diffuse light at every wavelength:
+    DEPTH_MARGIN diffusion lengths delta* / (2 sqrt(1 - omega*)), and at least AUTO_Z_MAX_MULT_MIN
+    """
+
+    diffusion_length = delta_star / (2 * np.sqrt(np.clip(1 - omega_star, MIN_ONE_MINUS_OMEGA, None)))
+
+    return float(max(AUTO_Z_MAX_MULT_MIN, DEPTH_MARGIN * diffusion_length.max() / delta_star.max()))
 
 
 def calculate_layer_growth(dz_top, z_max, n_layers):
@@ -57,8 +77,13 @@ class RegolithResponse:
         self.lam, self.dlam, self.n_layers = lam, dlam, n_layers         # [um], [um]
         self.exact_angles = bool(exact_angles)
 
+        # what the response is built from, for check_response
+        self.delta_star, self.k_cond = np.array(delta_star, dtype=float), float(k_cond)
+        self.dz_top_frac, self.z_max_mult = float(dz_top_frac), float(z_max_mult)
+
         self.build_depth_grid(delta_star, dz_top_frac, z_max_mult)
         self.calculate_optical_depths(omega_star, delta_star)
+        self.check_depth()
         if self.exact_angles:
             absorption_per_B = self.calculate_exact_responses()
         else:
@@ -88,6 +113,14 @@ class RegolithResponse:
 
         self.delta_tau = self.dz[None, :] / (delta_star * pc.MICRON)[:, None]
         self.tau_int = np.concatenate([np.zeros((self.lam.size, 1)), np.cumsum(self.delta_tau, 1)], 1)
+
+    def check_depth(self):
+        """ warns if the column is too shallow for diffuse light, which the closed bottom then reflects back """
+
+        needed = calculate_z_max_mult(self.omega, self.delta_star)
+        if self.z_max_mult < needed and needed > AUTO_Z_MAX_MULT_MIN:
+            warnings.warn(f"column depth z_max_mult = {self.z_max_mult:g} is shallow for these optics: diffuse light needs "
+                          f"{needed:.0f}; z_max_mult = None picks that")
 
     def calculate_layer_coefficients(self):
         """ returns the exact two-stream reflection, transmission and emission of each layer (l, i) """
@@ -313,7 +346,9 @@ class RegolithResponse:
         """
 
         T_lay, total_heating = T_guess.copy(), heating.sum(axis=0)
-        active = np.arange(heating.shape[1])
+
+        # an unheated column has no equilibrium above the table's floor, so it keeps its guess
+        active = np.flatnonzero(total_heating > 0)
 
         for _ in range(N_NEWTON_MAX):
 
@@ -333,11 +368,11 @@ class RegolithResponse:
 
         else:
             warnings.warn(f"Newton not converged in {active.size} column(s) (max|res|/F = "
-                          f"{np.max(np.abs(residual) / total_heating[active]):.2e})")
+                          f"{np.max(np.abs(residual) / total_heating[active]):.2e})", ConvergenceWarning)
 
         if T_lay.min() < self.T_table[0] or T_lay.max() > self.T_table[-1]:
             warnings.warn(f"T = {T_lay.min():.1f}-{T_lay.max():.1f} K is outside the tabulated "
-                          f"{self.T_table[0]:.0f}-{self.T_table[-1]:.0f} K")
+                          f"{self.T_table[0]:.0f}-{self.T_table[-1]:.0f} K", ConvergenceWarning)
 
         return T_lay
 
@@ -391,5 +426,25 @@ class RegolithResponse:
 def build_regolith_response(params, lam, dlam, omega_star, delta_star):
     """ builds the column response for a parameter set; lam, dlam, delta_star [um] """
 
+    z_max_mult = params["z_max_mult"]
+    if z_max_mult is None:
+        z_max_mult = calculate_z_max_mult(np.clip(omega_star, 0.0, MAX_OMEGA), delta_star)
+
     return RegolithResponse(lam, dlam, omega_star, delta_star, params["k_cond"], params["n_layers"], params["dz_top_frac"],
-                            params["z_max_mult"], exact_angles=params["exact_angles"])
+                            z_max_mult, exact_angles=params["exact_angles"])
+
+
+def check_response(response, params, lam, omega_star, delta_star):
+    """ raises an error if a prebuilt response was built from other grids, optics or column parameters than this run's """
+
+    omega = np.clip(omega_star, 0.0, MAX_OMEGA)
+    z_max_mult = calculate_z_max_mult(omega, delta_star) if params["z_max_mult"] is None else params["z_max_mult"]
+    same = dict(wavelengths=np.array_equal(response.lam, lam), optics_file=(np.array_equal(response.omega, omega)
+                                                                              and np.array_equal(response.delta_star, delta_star)),
+                k_cond=response.k_cond == params["k_cond"], n_layers=response.n_layers == params["n_layers"],
+                dz_top_frac=response.dz_top_frac == params["dz_top_frac"], z_max_mult=response.z_max_mult == z_max_mult,
+                exact_angles=response.exact_angles == bool(params["exact_angles"]))
+    different = [name for name, is_same in same.items() if not is_same]
+    if different:
+        raise ValueError(f"the response was built with a different {', '.join(different)} than these parameters; rebuild it, "
+                         "or pass check_response=False if that is meant")

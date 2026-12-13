@@ -9,6 +9,7 @@ import numpy as np
 
 from soileh_source import phys_const as pc
 from soileh_source import planck
+from soileh_source.column import ConvergenceWarning
 
 POOL_TOLERANCE = 1e-6           # largest change of the pool's spectrum between iterations, relative to its power
 N_POOL_MAX = 30
@@ -89,7 +90,7 @@ def pool_loop(response, columns, pool, heating_fixed, mu0):
         if change < POOL_TOLERANCE:
             return response.solve_temperature(calculate_heating(), T_lay), n_iterations, change
 
-    warnings.warn(f"pool not converged at mu0d = {mu0:.3f}: change {change:.2e}")
+    warnings.warn(f"pool not converged at mu0d = {mu0:.3f}: change {change:.2e}", ConvergenceWarning)
 
     return T_lay, n_iterations, change
 
