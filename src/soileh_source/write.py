@@ -258,14 +258,18 @@ def describe_convergence(points):
     n_iterations = max(point["n_pool_iterations"] for point in points)
     pool_change = max(point["pool_change"] for point in points)
     newton_residual = max(point["newton_residual"] for point in points)
-    T_min, T_max = min(point["T"].min() for point in points), max(point["T"].max() for point in points)
+
+    # a point without columns has no temperatures: the twilight of a smooth planet that nothing heats where the star is down
+    temperatures = [point["T"] for point in points if point["T"].size]
+    T_min = min((T.min() for T in temperatures), default=None)
+    T_max = max((T.max() for T in temperatures), default=None)
 
     return dict(pool_iterations_max=n_iterations, pool_change_max=pool_change, pool_tolerance=disk_point.POOL_TOLERANCE,
                 pool_converged=bool(pool_change < disk_point.POOL_TOLERANCE),
                 newton_residual_max=newton_residual, newton_tolerance=column.NEWTON_TOLERANCE,
                 newton_converged=bool(newton_residual < column.NEWTON_TOLERANCE),
                 T_min_K=T_min, T_max_K=T_max, T_table_K=[column.T_TABLE_MIN, column.T_TABLE_MAX],
-                T_within_table=bool(T_min >= column.T_TABLE_MIN and T_max <= column.T_TABLE_MAX))
+                T_within_table=bool(T_min is None or (T_min >= column.T_TABLE_MIN and T_max <= column.T_TABLE_MAX)))
 
 
 def describe_solution(solution):
