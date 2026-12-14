@@ -29,6 +29,11 @@ DEPTH_MARGIN = 5.0                              # depth in diffusion lengths del
 AUTO_Z_MAX_MULT_MIN = 20.0                      # least depth, in the largest delta*, that z_max_mult = None picks
 MIN_ONE_MINUS_OMEGA = 1e-6
 
+# number of layers that n_layers = None picks: the layers may thicken by at most this times sqrt(1 - omega*) per layer, which
+# keeps the absorptivity of a deep column with exact angles within about 1%
+MAX_GROWTH_PER_ROOT = 0.55
+N_LAYERS_MIN, N_LAYERS_MAX = 80, 320
+
 # Newton iteration for the temperatures
 NEWTON_TOLERANCE = 1e-7                         # largest residual, relative to the column's total heating
 N_NEWTON_MAX = 200
@@ -48,6 +53,19 @@ def calculate_z_max_mult(omega_star, delta_star):
     diffusion_length = delta_star / (2 * np.sqrt(np.clip(1 - omega_star, MIN_ONE_MINUS_OMEGA, None)))
 
     return float(max(AUTO_Z_MAX_MULT_MIN, DEPTH_MARGIN * diffusion_length.max() / delta_star.max()))
+
+
+def calculate_n_layers(omega_star, delta_star, dz_top_frac, z_max_mult):
+    """
+    returns the number of layers, N_LAYERS_MIN to N_LAYERS_MAX, whose growth factor r satisfies
+    r - 1 <= MAX_GROWTH_PER_ROOT sqrt(1 - max omega*): bright optics need finer layers at depth
+    """
+
+    max_growth = MAX_GROWTH_PER_ROOT * np.sqrt(max(1 - np.max(omega_star), MIN_ONE_MINUS_OMEGA))
+    depth_over_top = z_max_mult * np.max(delta_star) / (dz_top_frac * np.min(delta_star))
+    n_layers = int(np.ceil(np.log1p(depth_over_top * max_growth) / np.log1p(max_growth)))
+
+    return int(np.clip(n_layers, N_LAYERS_MIN, N_LAYERS_MAX))
 
 
 def calculate_layer_growth(dz_top, z_max, n_layers):
@@ -121,6 +139,12 @@ class RegolithResponse:
         if self.z_max_mult < needed and needed > AUTO_Z_MAX_MULT_MIN:
             warnings.warn(f"column depth z_max_mult = {self.z_max_mult:g} is shallow for these optics: diffuse light needs "
                           f"{needed:.0f}; z_max_mult = None picks that")
+
+        # with exact angles, layers that thicken too fast at depth misjudge the absorption of bright optics
+        needed = calculate_n_layers(self.omega, self.delta_star, self.dz_top_frac, self.z_max_mult)
+        if self.exact_angles and self.n_layers < needed:
+            warnings.warn(f"n_layers = {self.n_layers} is coarse for optics this bright at this depth: {needed} keep the "
+                          "absorptivity within about 1%; n_layers = None picks that")
 
     def calculate_layer_coefficients(self):
         """ returns the exact two-stream reflection, transmission and emission of each layer (l, i) """
@@ -446,22 +470,32 @@ class RegolithResponse:
 def build_regolith_response(params, lam, dlam, omega_star, delta_star):
     """ builds the column response for a parameter set; lam, dlam, delta_star [um] """
 
-    z_max_mult = params["z_max_mult"]
-    if z_max_mult is None:
-        z_max_mult = calculate_z_max_mult(np.clip(omega_star, 0.0, MAX_OMEGA), delta_star)
+    z_max_mult, n_layers = pick_depth_grid(params, omega_star, delta_star)
 
-    return RegolithResponse(lam, dlam, omega_star, delta_star, params["k_cond"], params["n_layers"], params["dz_top_frac"],
+    return RegolithResponse(lam, dlam, omega_star, delta_star, params["k_cond"], n_layers, params["dz_top_frac"],
                             z_max_mult, exact_angles=params["exact_angles"])
+
+
+def pick_depth_grid(params, omega_star, delta_star):
+    """ returns z_max_mult and n_layers of a run, each from its rule where the parameter is None """
+
+    omega = np.clip(omega_star, 0.0, MAX_OMEGA)
+    z_max_mult = calculate_z_max_mult(omega, delta_star) if params["z_max_mult"] is None else params["z_max_mult"]
+    n_layers = params["n_layers"]
+    if n_layers is None:
+        n_layers = calculate_n_layers(omega, delta_star, params["dz_top_frac"], z_max_mult)
+
+    return z_max_mult, n_layers
 
 
 def check_response(response, params, lam, omega_star, delta_star):
     """ raises an error if a prebuilt response was built from other grids, optics or column parameters than this run's """
 
     omega = np.clip(omega_star, 0.0, MAX_OMEGA)
-    z_max_mult = calculate_z_max_mult(omega, delta_star) if params["z_max_mult"] is None else params["z_max_mult"]
+    z_max_mult, n_layers = pick_depth_grid(params, omega_star, delta_star)
     same = dict(wavelengths=np.array_equal(response.lam, lam), optics_file=(np.array_equal(response.omega, omega)
                                                                               and np.array_equal(response.delta_star, delta_star)),
-                k_cond=response.k_cond == params["k_cond"], n_layers=response.n_layers == params["n_layers"],
+                k_cond=response.k_cond == params["k_cond"], n_layers=response.n_layers == n_layers,
                 dz_top_frac=response.dz_top_frac == params["dz_top_frac"], z_max_mult=response.z_max_mult == z_max_mult,
                 exact_angles=response.exact_angles == bool(params["exact_angles"]))
     different = [name for name, is_same in same.items() if not is_same]

@@ -19,6 +19,7 @@ import numpy as np
 
 # the scripts reach all modules through this file, e.g. so.read, so.pc and so.PARAMS
 from soileh_source import column
+from soileh_source import contribution
 from soileh_source import disk_point
 from soileh_source import facets
 from soileh_source import grids
@@ -64,7 +65,8 @@ def run_soileh(params, response=None, verbose=True, check_response=True):
     def solve_regolith(mu0):
         """ solves a disk point of regolith with stellar zenith cosine mu0 """
         return disk_point.solve_disk_point(response, facet_grid, mu0, system["S"], system["F_int"], params["rerad"],
-                                           backscatter, params["return_albedos"], backscatter_zero_phase)
+                                           backscatter, params["return_albedos"], backscatter_zero_phase,
+                                           params["return_contributions"])
 
     # solve the disk points in parallel threads (NumPy releases the GIL), then replace those above the solidus by melt
     mu, mu_weight = grids.make_gauss_nodes(params["n_mu"])
@@ -99,6 +101,9 @@ def run_soileh(params, response=None, verbose=True, check_response=True):
                energy_ratio=np.array([point["energy_ratio"] for point in disk_points]),
                mu=mu, wmu=mu_weight, disk_points=disk_points, z=response.z_lay, facet_grid=facet_grid, response=response,
                alpha=alpha, theta_star=theta_star, backscatter=backscatter, melt=melt, phase_curve=observed_phases)
+    out["contributions"] = None
+    if params["return_contributions"]:
+        out["contributions"] = contribution.calculate_disk_contributions(mu, mu_weight, disk_points, response.z_int, F_thermal)
     if params["return_albedos"]:
         out.update(observables.calculate_albedos(mu, mu_weight, disk_points, F_reflected, A_g_glint, system, dlam))
 

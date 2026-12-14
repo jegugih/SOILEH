@@ -1,0 +1,74 @@
+"""
+where the starlight is absorbed and where the thermal light that the observer sees is emitted, layer by layer
+symbols as in column.py; array axes: l wavelength; i, j layers; n columns
+"""
+
+import numpy as np
+
+DEPTH_FRACTIONS = (0.1, 0.5, 0.9)       # shares of a contribution that lie above the depths reported
+
+
+def calculate_point_contributions(response, columns, lit, B, E_thermal, heating_beam, U_pool_stellar):
+    """
+    returns the contributions of one disk point, as a dict:
+        stellar_heating     starlight absorbed in each layer of each column [W m^-2], from the beam and from other facets, (i, n)
+        emission_by_layer   thermal intensity toward the observer that each layer emits, summed over the visible columns (l, i)
+        emission_from_pool  the rest of the thermal intensity: light from other facets that the columns scatter (l)
+    a layer's emission counts wherever it is scattered on the way out; B: Planck function of the layers (l, j, n)
+    """
+
+    # starlight absorbed: the beam in the lit columns, and the pool's starlight in all
+    stellar_heating = np.outer(response.heating_per_E.T @ U_pool_stellar, columns["exchange_fraction"])
+    stellar_heating[:, lit] += heating_beam
+
+    # thermal light toward the observer: each lit column along its own exit cosine, which at zero phase is its incidence
+    visible_weight = columns["visible_weight"][lit]
+    exit_response = response.calculate_exit_response(columns["cos_incidence"][lit])
+    emission_by_layer = np.einsum("n,lnj,ljn->lj", visible_weight, exit_response["emitted_per_B"], B[:, :, lit])
+    emission_from_pool = (exit_response["per_E"] * E_thermal[:, lit]) @ visible_weight
+
+    return dict(stellar_heating=stellar_heating, emission_by_layer=emission_by_layer, emission_from_pool=emission_from_pool)
+
+
+def find_contribution_depths(z_int, contribution):
+    """
+    returns the depths [m] above which DEPTH_FRACTIONS of a contribution lie, linear within a layer; nan where it is zero
+    z_int: layer interfaces [m]; contribution (..., i); the depths come out as (..., len(DEPTH_FRACTIONS))
+    """
+
+    cumulative = np.concatenate([np.zeros(contribution.shape[:-1] + (1,)), np.cumsum(contribution, axis=-1)], axis=-1)
+    total = cumulative[..., -1:]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        cumulative = np.where(total > 0, cumulative / total, np.nan)
+
+    depths = []
+    for fraction in DEPTH_FRACTIONS:
+        layer = np.clip(np.sum(cumulative < fraction, axis=-1) - 1, 0, contribution.shape[-1] - 1)[..., None]
+        below, above = np.take_along_axis(cumulative, layer + 1, -1), np.take_along_axis(cumulative, layer, -1)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            position = np.where(below > above, (fraction - above) / (below - above), 0.0)
+        depths.append((z_int[layer] + position * (z_int[layer + 1] - z_int[layer]))[..., 0])
+
+    return np.where(total > 0, np.stack(depths, axis=-1), np.nan)
+
+
+def calculate_disk_contributions(mu, mu_weight, disk_points, z_int, F_thermal):
+    """
+    sums the contributions over the disk, as a dict:
+        heating             starlight absorbed in each layer per unit area of the planet's disk [W m^-2], (i)
+        emission            thermal flux toward the observer from each layer [W m^-2 um^-1], (l, i)
+        emission_other      the rest of F_thermal: light of other facets scattered by the columns, and melt (l)
+        heating_depth, emission_depth       depths [m] above which DEPTH_FRACTIONS of each lie, (3) and (l, 3)
+    disk points of melt have no layers and count in emission_other only
+    """
+
+    n_layers = z_int.size - 1
+    heating, emission = np.zeros(n_layers), np.zeros((F_thermal.size, n_layers))
+    for mu0, weight, point in zip(mu, mu_weight, disk_points):
+        if "emission_by_layer" in point:
+            heating += 2 * weight * (point["stellar_heating"] @ point["area"])
+            emission += 2 * np.pi * weight * mu0 * point["emission_by_layer"]
+
+    return dict(z_int=z_int, fractions=np.array(DEPTH_FRACTIONS), heating=heating, emission=emission,
+                emission_other=F_thermal - emission.sum(axis=1), heating_depth=find_contribution_depths(z_int, heating),
+                emission_depth=find_contribution_depths(z_int, emission))

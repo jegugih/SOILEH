@@ -15,7 +15,8 @@ PARAMS = dict(                # units and meaning: README.md
     rerad=True,               # radiative exchange between facets
 
     lam_min=0.2, lam_max=200.0, n_lam=1600,          # [um], log-spaced
-    n_layers=80, dz_top_frac=0.05, z_max_mult=10.0,  # depth grid; z_max_mult = None: deep enough for diffuse light at every wavelength
+    n_layers=80, dz_top_frac=0.05, z_max_mult=10.0,  # depth grid; z_max_mult = None: deep enough for diffuse light at every wavelength;
+                                                     # n_layers = None: fine enough for that depth and the brightest omega*, 80 to 320
     exact_angles=False,       # column radiation exact in angle (isotropic scattering) instead of two-stream; ~2 s more per response
     n_mu=7, n_theta=8, n_phi=8,                      # disk nodes, facet tilt and azimuth bins
     n_threads=None,           # disk points solved at once, in threads; None = n_mu, up to the number of cores
@@ -43,6 +44,7 @@ PARAMS = dict(                # units and meaning: README.md
     strict=False,             # True: a solve that doesn't converge, or leaves the tabulated temperatures, is an error, not a warning
 
     return_albedos=True,      # also return A_g (zero phase), A_s(lambda), A_B and A_obs; writes {prefix}_albedo.txt
+    return_contributions=False,  # also return where starlight is absorbed and thermal light is emitted, by layer; writes {prefix}_contributions.npz
     out_prefix=None,          # path prefix for the output files; None = no files
 )
 

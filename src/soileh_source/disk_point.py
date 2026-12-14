@@ -7,6 +7,7 @@ import warnings
 
 import numpy as np
 
+from soileh_source import contribution
 from soileh_source import phys_const as pc
 from soileh_source import planck
 from soileh_source.column import ConvergenceWarning
@@ -96,11 +97,12 @@ def pool_loop(response, columns, pool, heating_fixed, mu0):
 
 
 def solve_disk_point(response, facet_grid, mu0, S, F_int=0.0, rerad=True, backscatter=None, return_albedos=False,
-                     backscatter_zero_phase=None):
+                     backscatter_zero_phase=None, return_contributions=False):
     """
     solves the temperatures at one disk point and returns its intensity toward the observer and its columns, as a dict
     S [W m^-2 um^-1]; F_int: internal heat flux [W m^-2]; backscatter only changes what the observer sees
     return_albedos: adds the reflected intensity at zero phase and the starlight reflected to the sky per unit horizontal area
+    return_contributions: adds where the starlight is absorbed and which layers emit the thermal light seen (contribution.py)
     """
 
     columns = facet_grid.build_columns(mu0, rerad=rerad)
@@ -147,5 +149,9 @@ def solve_disk_point(response, facet_grid, mu0, S, F_int=0.0, rerad=True, backsc
         point["F_reflected_to_sky"] = (U_beam + response.R_diffuse[:, None] * E_stellar) @ (area * columns["sky_fraction"])
         point["I_reflected_zero_phase"] = (I_reflected if backscatter_zero_phase is None
                                            else calculate_visible_intensity(backscatter_zero_phase)[1])
+
+    # where the starlight is absorbed, and where the thermal light seen is emitted
+    if return_contributions:
+        point.update(contribution.calculate_point_contributions(response, columns, lit, B, E_thermal, heating_beam, U_pool_stellar))
 
     return point

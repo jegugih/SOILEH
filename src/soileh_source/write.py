@@ -179,6 +179,16 @@ def write_columns(prefix, out):
     np.savez_compressed(prefix + "_columns.npz", **arrays)
 
 
+def write_contributions(prefix, out):
+    """ writes {prefix}_contributions.npz: starlight absorbed and thermal flux emitted per layer, and their depths """
+
+    contributions = out["contributions"]
+    np.savez_compressed(prefix + "_contributions.npz", lam=out["lam"], z_int_um=contributions["z_int"] * 1e6,
+                        fractions=contributions["fractions"], heating=contributions["heating"], emission=contributions["emission"],
+                        emission_other=contributions["emission_other"], heating_depth_um=contributions["heating_depth"] * 1e6,
+                        emission_depth_um=contributions["emission_depth"] * 1e6)
+
+
 def write_outputs(params, out):
     """ writes all output files of a run """
 
@@ -189,5 +199,7 @@ def write_outputs(params, out):
         write_albedos(prefix, header, out)
     write_temperature_profiles(prefix, out)
     write_columns(prefix, out)
+    if out["contributions"] is not None:
+        write_contributions(prefix, out)
     if out["phase_curve"] is not None:
         write_phase_curve(prefix, header, out)
