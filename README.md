@@ -1,14 +1,28 @@
 # SOILEH
 
-SOILEH predicts the thermal emission and reflected light of a bare, tidally locked rocky exoplanet. It computes a secondary-eclipse spectrum, a phase curve, or both, and reports the thermal and reflected contributions separately.
+## About
 
-The model solves for the steady temperature profile beneath each surface facet. Starlight can penetrate the regolith, and thermal radiation can escape from different depths at different wavelengths. Roughness changes which facets are illuminated, how much radiation they exchange, and which temperatures an observer sees.
+SOILEH is a 1.5D radiative-conductive equilibrium code that predicts the thermal emission and reflected light of a bare, tidally-locked rocky exoplanet. It computes a secondary-eclipse spectrum, a phase curve, or both, and reports the thermal and reflected contributions separately.
+
+The model combines:
+
+- sub-surface temperature gradients with internal heating source and vertical thermal conductivity;
+- thermal beaming due to surface roughness and mutual heating/shadowing;
+- initial single-scattering reflection (e.g. opposition effects);
+- partial melting of the surface at the sub-stellar point. 
+ 
+
+It solves the steady state temperatures of the columns below surface facets that are radiatively coupled, then computes the emergent flux for an observed at a given phase. 
+
+The code has no connection to the radiative-convective equilibrium atmosphere and surface code `HELIOS`, other than the coincidental and rather brilliant pun of its namesake ("Sorry, what does your code model?" "*Some soil, eh?*").
+
+Any questions or concerns would be appreciated and should be directed to jih@stsci.edu. 
 
 ## Quick start
 
-The repository contains the Python model. You supply a stellar spectrum and a table of regolith optical properties. The example below generates both from scratch using a blackbody star and a synthetic surface.
+The repository contains the Python model. You supply a stellar spectrum and a table of regolith optical properties. The example below generates both from scratch using a blackbody star and a toy synthetic surface.
 
-From a terminal, set up a virtual environment and install NumPy and SciPy. Python 3.11 or newer is recommended. Only the exact angular solver requires SciPy.
+SOILEH only requires NumPy and SciPy, but we still recommend a new environment for posterity. We recommend Python 3.11 or newer. 
 
 ```bash
 git clone https://github.com/jegugih/SOILEH.git
@@ -69,7 +83,7 @@ OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 python example.py
 
 ## Input files
 
-Both files are whitespace-separated numeric text tables with at least two rows. Use a distinct, positive wavelength in **micrometres** for each row. Lines beginning with `#` are comments. The [reader](src/soileh_source/read.py) sorts each file by wavelength and ignores extra numeric columns. The two tables can use different wavelength grids.
+Both files are whitespace-separated numeric text tables with at least two rows. Use wavelength in **microns** for each row. Lines beginning with `#` are comments. This is the default output format if you are using `sphinx_interp`. The [reader](src/soileh_source/read.py) sorts each file by wavelength and ignores extra numeric columns.  The two tables can use different wavelength grids.
 
 ### Stellar spectrum
 
@@ -78,9 +92,9 @@ Both files are whitespace-separated numeric text tables with at least two rows. 
 | 1 | Wavelength | µm |
 | 2 | Spectral flux density at the stellar surface | W m⁻² m⁻¹ by default |
 
-SOILEH multiplies column 2 by `stellar_flux_scale` to obtain W m⁻² µm⁻¹. The default is `1e-6`. Set it to `1.0` for a spectrum already expressed per micrometre. For a blackbody, supply π times the Planck radiance. SOILEH applies geometric dilution using the stellar radius and orbital distance.
+SOILEH multiplies column 2 by `stellar_flux_scale` to obtain W m⁻² µm⁻¹. The default is `1e-6`. Set it to `1.0` for a spectrum already written in per micron. For a blackbody, for instance, supply $\pi$ times the Planck radiance, $\pi B(T_{\rm{eff}})$ .
 
-The reader integrates the spectrum over model bins. Wavelengths outside the file contribute zero stellar flux. Cover the stellar heating spectrum as well as the observing bands. Flux ratios are undefined (`NaN`) in bins with zero stellar flux.
+The reader integrates the spectrum over model bins. Wavelengths outside the file contribute zero stellar flux, and flux ratios are undefined (`NaN`) in bins with zero stellar flux.
 
 ### Regolith optics
 
@@ -131,7 +145,7 @@ Start with a copy of [`soileh.PARAMS`](src/soileh_source/parameters.py). The mos
 
 ### Eclipse and phase geometry
 
-The eclipse spectrum uses a dayside view with the reflected-light phase correction evaluated at first contact by default. Set `eclipse_phase_angle=0.0` for the zero-phase correction. For the actual visible portion of the planet at a specified phase, use the phase curve. Angles are in degrees, with 0° at full phase and 180° at new phase.
+The eclipse spectrum uses a dayside view with the reflected-light phase correction evaluated at first contact by default. Set `eclipse_phase_angle=0.0` for the zero-phase correction. For the actual visible portion of the planet at a specified phase, use the phase curve. Angles are in degrees, with 0° at full phase (eclipse) and 180° at new phase (transit).
 
 ```python
 params.update(
@@ -139,18 +153,18 @@ params.update(
     return_eclipse=False,
 )
 curve = soileh.run_soileh(params, verbose=False)["phase_curve"]
-ppm = 1e6 * curve["flux_ratio"]  # shape (number of angles, number of wavelengths)
+FpFs_phase_curve_ppm = 1e6 * curve["flux_ratio"]  # shape (number of angles, number of wavelengths)
 ```
 
-By default, `soft_shadows="auto"` and `lit_sky_fractions="auto"` use a point source and tilt-based sky fractions for the eclipse spectrum. Phase curves include the finite stellar disk in illumination and distinguish the sky visible to lit and shaded parts of a facet. Set both options explicitly to `True` or both to `False` to compare the two calculations under matching illumination. The separate `finite_star` option controls averaging of the opposition surge over the stellar disk.
+By default, `soft_shadows="auto"` and `lit_sky_fractions="auto"` use a point source and tilt-based sky fractions for the eclipse spectrum. Phase curves include the finite stellar disk in illumination and distinguish the sky visible to lit and shaded parts of a facet. Set both options explicitly to `True` or both to `False` to compare the two calculations under matching illumination. The separate `finite_star` option controls averaging of the opposition surge over the stellar disk. All of these options only really matter if your planet is close to the star. 
 
 ### Melt
 
-Set `melt_T` in kelvin to identify disk points where the facet-mean temperature profile exceeds a chosen solidus. By default the hottest layer sets the threshold. Use `melt_test="surface"` to check the top layer only, or `melt_replace=False` to report melt fractions while retaining the regolith solution.
+Set `melt_T` in K to specify the temperature of the solidus. Disk points with facet-mean temperature exceeding this chosen temperature will be replaced with the melt. By default the hottest layer in the column sets the threshold. Use `melt_test="surface"` to check the top layer only, or `melt_replace=False` to report melt fractions only without the replacement.
 
 ## Reading results
 
-`run_soileh` returns a dictionary. Spectral flux ratios are dimensionless. Multiply by $10^6$ for parts per million.
+`run_soileh` returns a dictionary. Spectral flux ratios are dimensionless. Multiply by $10^6$ for ppm.
 
 | Key | Contents |
 |---|---|
@@ -163,4 +177,4 @@ Set `melt_T` in kelvin to identify disk points where the facet-mean temperature 
 
 Set `out_prefix="run"` to save files. The [writer](src/soileh_source/write.py) records parameters and input hashes in `run_metadata.json`, temperature profiles in `run_Tprofiles.txt` and column data in `run_columns.npz`. Depending on the requested calculations, it also writes `run_spectrum.txt`, `run_albedo.txt`, `run_phase_curve.txt` and layer contributions in `run_contributions.npz` (`return_contributions=True`).
 
-For scientific use, check the sensitivity of the observable to wavelength coverage, vertical resolution, disk sampling and facet sampling. Each facet has a steady, one-dimensional subsurface column. The model includes radiative exchange between facets but omits lateral conduction, time-dependent heating and atmospheric transport.
+For scientific use, make sure to perform a sensitivity test to e.g. wavelength coverage, vertical resolution, disk sampling and facet sampling. Note that each facet has a steady-state, one-dimensional subsurface column that are coupled radiatively at the top only. The model omits lateral conduction, time-dependent heating, and (very thin) atmospheric transport. Use at your own risk.
