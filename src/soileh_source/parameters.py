@@ -13,8 +13,10 @@ PARAMS = dict(                # units and meaning: README.md
 
     rms=30.0,                 # one-directional RMS slope [deg]; 0 = smooth sphere
     rerad=True,               # radiative exchange between facets
-    lit_sky_fractions=False,  # True: the lit and the shaded parts of a facet see their own shares of the sky; False: by tilt only
-    soft_shadows=False,       # True: light and shadows of the stellar disk (limb darkening ld_u); False: of a point at its center
+    lit_sky_fractions="auto", # True: the lit and the shaded parts of a facet see their own shares of the sky; False: by tilt only;
+                              # "auto": True for the phase curve, False for the eclipse spectrum
+    soft_shadows="auto",      # True: light and shadows of the stellar disk (limb darkening ld_u); False: of a point at its center;
+                              # "auto": True for the phase curve, False for the eclipse spectrum
 
     lam_min=0.2, lam_max=200.0, n_lam=1600,          # [um], log-spaced
     n_layers=80, dz_top_frac=0.05, z_max_mult=10.0,  # depth grid; z_max_mult = None: deep enough for diffuse light at every wavelength;
@@ -49,6 +51,25 @@ PARAMS = dict(                # units and meaning: README.md
     return_contributions=False,  # also return where starlight is absorbed and thermal light is emitted, by layer; writes {prefix}_contributions.npz
     out_prefix=None,          # path prefix for the output files; None = no files
 )
+
+
+def pick_light_options(params):
+    """
+    returns (lit_sky_fractions, soft_shadows) as booleans for the eclipse spectrum and for the phase curve: "auto" turns
+    each on for the phase curve only, where it brings the curve closer to ray-traced terrain and adds the twilight zone,
+    and leaves the eclipse spectrum, seen at zero phase, with the choices that match ray tracing best there
+    """
+
+    for name in ("lit_sky_fractions", "soft_shadows"):
+        if not any(params[name] is choice for choice in (True, False)) and params[name] != "auto":
+            raise ValueError(f"{name} must be True, False or 'auto', not {params[name]!r}")
+
+    # a smooth surface has no facets to tell apart
+    rough = params["rms"] > 0
+    eclipse = tuple(params[name] is True for name in ("lit_sky_fractions", "soft_shadows"))
+    phase = tuple(params[name] is not False for name in ("lit_sky_fractions", "soft_shadows"))
+
+    return (eclipse[0] and rough, eclipse[1]), (phase[0] and rough, phase[1])
 
 
 def check_parameter_names(params):

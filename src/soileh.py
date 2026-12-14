@@ -32,7 +32,7 @@ from soileh_source import read
 from soileh_source import scattering
 from soileh_source import stellar_disk
 from soileh_source import write
-from soileh_source.parameters import PARAMS, check_parameter_names
+from soileh_source.parameters import PARAMS, check_parameter_names, pick_light_options
 
 
 def run_soileh(params, response=None, verbose=True, check_response=True):
@@ -61,37 +61,53 @@ def run_soileh(params, response=None, verbose=True, check_response=True):
     system = observables.calculate_system(params, F_star, dlam)
     alpha, theta_star = scattering.calculate_eclipse_geometry(params)
     backscatter, backscatter_zero_phase = scattering.build_backscatter_for_run(params, lam, omega_star, delta_star, alpha, theta_star)
-    disk_sources = stellar_disk.make_disk_sources(theta_star, params["ld_u"]) if params["soft_shadows"] else None
-    facet_grid = facets.FacetGrid(params["rms"], params["n_theta"], params["n_phi"], lit_sky_fractions=params["lit_sky_fractions"],
-                                  disk_sources=disk_sources)
+
+    # the sky fractions and the shadows to use for the eclipse spectrum and for the phase curve, each (lit_sky_fractions, soft_shadows)
+    eclipse_light, phase_light = pick_light_options(params)
+    has_phase_curve = params["phase_curve_angles"] is not None
 
     # what a column sends along the exit nodes per unit source, for an observer away from the star or under a stellar disk
     exit_response = None
-    if params["soft_shadows"] or params["phase_curve_angles"] is not None:
+    if eclipse_light[1] or has_phase_curve:
         exit_response = response.calculate_exit_response(phase_curve.make_exit_nodes())
 
-    def solve_regolith(mu0):
-        """ solves a disk point of regolith with stellar zenith cosine mu0 """
-        return disk_point.solve_disk_point(response, facet_grid, mu0, system["S"], system["F_int"], params["rerad"],
-                                           backscatter, params["return_albedos"], backscatter_zero_phase,
-                                           params["return_contributions"], exit_response)
+    def solve_disk(light, map_points):
+        """
+        solves the disk points for one choice of (lit_sky_fractions, soft_shadows), then replaces those above the solidus
+        by melt; returns the facet grid, the solver of one point, the nodes, their weights, the points and the melt
+        """
+        disk_sources = stellar_disk.make_disk_sources(theta_star, params["ld_u"]) if light[1] else None
+        facet_grid = facets.FacetGrid(params["rms"], params["n_theta"], params["n_phi"], lit_sky_fractions=light[0],
+                                      disk_sources=disk_sources)
 
-    # solve the disk points in parallel threads (NumPy releases the GIL), then replace those above the solidus by melt
-    mu, mu_weight = grids.make_gauss_nodes(params["n_mu"])
-    n_threads = params["n_threads"] or min(params["n_mu"], os.cpu_count())
-    with ThreadPoolExecutor(n_threads) as threads:
-        disk_points = list(threads.map(solve_regolith, mu))
+        def solve_regolith(mu0):
+            """ solves a disk point of regolith with stellar zenith cosine mu0 """
+            return disk_point.solve_disk_point(response, facet_grid, mu0, system["S"], system["F_int"], params["rerad"],
+                                               backscatter, params["return_albedos"], backscatter_zero_phase,
+                                               params["return_contributions"], exit_response)
+
+        mu, mu_weight = grids.make_gauss_nodes(params["n_mu"])
+        disk_points = list(map_points(solve_regolith, mu))
         melt = None
         if params["melt_T"] is not None:
             mu, mu_weight, disk_points, melt = melting.apply_melt(params, response, mu, mu_weight, disk_points, solve_regolith,
-                                                                  system["S"], system["F_int"], threads.map)
+                                                                  system["S"], system["F_int"], map_points)
 
-        # the same disk points seen from each phase angle of a phase curve
+        return facet_grid, solve_regolith, mu, mu_weight, disk_points, melt
+
+    # solve the disk points in parallel threads (NumPy releases the GIL)
+    n_threads = params["n_threads"] or min(params["n_mu"], os.cpu_count())
+    with ThreadPoolExecutor(n_threads) as threads:
+        facet_grid, solve_regolith, mu, mu_weight, disk_points, melt = solve_disk(eclipse_light, threads.map)
+
+        # the disk points seen from each phase angle of a phase curve, solved again if its light differs from the eclipse's
         observed_phases = None
-        if params["phase_curve_angles"] is not None:
-            observed_phases = phase_curve.calculate_phase_curve(params, response, exit_response, facet_grid, mu, mu_weight,
-                                                                disk_points, melt, system, F_star, backscatter, theta_star,
-                                                                solve_regolith, threads.map)
+        if has_phase_curve:
+            seen = ((facet_grid, solve_regolith, mu, mu_weight, disk_points, melt) if phase_light == eclipse_light
+                    else solve_disk(phase_light, threads.map))
+            observed_phases = phase_curve.calculate_phase_curve(params, response, exit_response, seen[0], *seen[2:], system,
+                                                                F_star, backscatter, theta_star, seen[1], threads.map)
+            observed_phases.update(lit_sky_fractions=phase_light[0], soft_shadows=phase_light[1])
 
     # sum over the disk
     F_thermal, F_reflected, A_g_glint = observables.calculate_planet_flux(mu, mu_weight, disk_points, melt, alpha, system["S"])
