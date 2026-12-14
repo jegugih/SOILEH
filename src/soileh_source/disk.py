@@ -39,34 +39,38 @@ class DiskSolution:
     twilight_points: list = field(default_factory=list)
 
 
-def solve_disk(params, response, exit_response, system, backscatter, backscatter_zero_phase, theta_star, lighting,
-               map_points=map, seen_at_eclipse=True, phases=None):
+def solve_disk(params, response, system, lighting, *, theta_star, exit_response=None, backscatter=None,
+               backscatter_zero_phase=None, phases=None, seen_at_eclipse=True, map_points=map):
     """
     solves the disk points for one Lighting, then replaces those above the solidus by melt; returns a DiskSolution
+    system: the starlight and the internal heat (observables.PlanetSystem); theta_star: angular radius of the star [rad]
     exit_response: response.calculate_exit_response(observer.make_exit_nodes()), needed under a stellar disk and for phases
-    theta_star: angular radius of the star [rad]; map_points: applies a function to several mu0, e.g. the map of a thread pool
+    backscatter, backscatter_zero_phase: corrections to the reflected light (scattering.build_backscatter_for_run)
+    phases: the phase angles of a phase curve that looks at these points (phase_curve.PhaseGeometry)
     seen_at_eclipse: False leaves out what only the eclipse spectrum needs, the intensities at zero phase and the contributions
-    phases: the phase angles of a phase curve that looks at these points (phase_curve.prepare_phases)
+    map_points: applies a function to several mu0, e.g. the map of a thread pool
     """
 
     disk_sources = stellar_disk.make_disk_sources(theta_star, params["ld_u"]) if lighting.soft_shadows else None
-    facet_grid = facets.FacetGrid(params["rms"], params["n_theta"], params["n_phi"], lit_sky_fractions=lighting.lit_sky_fractions,
-                                  disk_sources=disk_sources)
+    facet_grid = facets.FacetGrid(params["rms"], n_theta=params["n_theta"], n_phi=params["n_phi"],
+                                  lit_sky_fractions=lighting.lit_sky_fractions, disk_sources=disk_sources)
 
     def solve_regolith(mu0):
         """ solves a disk point of regolith with stellar zenith cosine mu0 """
-        return disk_point.solve_disk_point(response, facet_grid, mu0, system["S"], system["F_int"], params["rerad"],
-                                           backscatter, params["return_albedos"], backscatter_zero_phase,
-                                           params["return_contributions"] and seen_at_eclipse, exit_response, seen_at_eclipse,
-                                           phases)
+        return disk_point.solve_disk_point(
+            response, facet_grid, mu0, system.S, F_int=system.F_int, rerad=params["rerad"], backscatter=backscatter,
+            backscatter_zero_phase=backscatter_zero_phase, exit_response=exit_response, phases=phases,
+            return_intensity=seen_at_eclipse, return_albedos=params["return_albedos"],
+            return_contributions=params["return_contributions"] and seen_at_eclipse)
 
     mu, mu_weight = grids.make_gauss_nodes(params["n_mu"])
     points = list(map_points(solve_regolith, mu))
     melt = None
     if params["melt_T"] is not None:
         mu, mu_weight, points, melt = melting.apply_melt(params, response, mu, mu_weight, points, solve_regolith,
-                                                         system["S"], system["F_int"], map_points)
-    solution = DiskSolution(lighting, facet_grid, solve_regolith, mu, mu_weight, points, melt)
+                                                         S=system.S, F_int=system.F_int, map_points=map_points)
+    solution = DiskSolution(lighting=lighting, facet_grid=facet_grid, solve_regolith=solve_regolith, mu=mu, mu_weight=mu_weight,
+                            points=points, melt=melt)
 
     # the twilight under a stellar disk: rings past the terminator where part of the disk is up
     if disk_sources is not None:

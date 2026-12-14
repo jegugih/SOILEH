@@ -3,6 +3,7 @@ what an observer sees of the columns of one disk point: their intensities, tabul
 turn those into the flux toward an observer anywhere; the eclipse under a stellar disk, the phase curve and the
 contribution functions all look through these
 symbols as in column.py; mu0, mu: cosines of the stellar and observer zenith angles at a point of the surface
+mu_inc: cosine of the beam's incidence angle on a column, which the code spells cos_incidence
 Delta: azimuth between star and observer seen from a point; psi: azimuth about the substellar point, 0 toward the observer
 array axes: a phase angles; m views; l wavelength; j layers; n columns; e exit nodes
 """
@@ -11,7 +12,6 @@ import numpy as np
 
 from soileh_source import facets
 from soileh_source import grids
-from soileh_source import planck
 from soileh_source import scattering
 
 # exit cosines at which each column's intensity is tabulated: Gauss nodes on panels that crowd toward grazing exit
@@ -84,11 +84,12 @@ def make_ring_nodes(mu0, alpha):
     return mu, np.arccos(np.clip(cos_Delta, -1.0, 1.0)), weight
 
 
-def build_point_views(facet_grid, columns, mu0, looks_from_star, alpha=None):
+def build_point_views(facet_grid, columns, mu0, *, looks_from_star, alpha=None):
     """
     returns the view weights (a, n, e) of the observers of one disk point through the exit nodes, as a dict:
         "eclipse"   the observer in line with the star's center, who under a stellar disk sees penumbra too, if looks_from_star
         "ring"      the observers of a phase curve at phase angles alpha [rad], who see the whole ring at mu0, if alpha is given
+    columns: the facets.FacetColumns of the point
     """
 
     views = {}
@@ -101,27 +102,27 @@ def build_point_views(facet_grid, columns, mu0, looks_from_star, alpha=None):
 
 
 # ---------------------------------------------------------------- weights of the columns toward observers
-def build_view_weights(facet_grid, point, mu, Delta, view_weight):
+def build_view_weights(facet_grid, columns, mu, Delta, view_weight):
     """
     returns the weights (a, n, e) that turn the columns' intensities at the exit nodes into the flux toward observers at
     zenith cosines mu and azimuths Delta [rad] from the star's, sum over m of view_weight I mu, all (a, m)
-    point: the columns of a disk point (facets.FacetGrid.build_columns); with make_ring_nodes, the flux of a ring
+    columns: the facets.FacetColumns of a disk point; with make_ring_nodes, the flux of a ring
     each half bin shows G2 of its area lit, if it faces the star, and the rest of Smith's G(mu) in the shade; the lit
     area of a level, between two lit shares G, shows the difference of G2 between them
     """
 
     exit_cosine = facet_grid.calculate_exit_cosines(mu, Delta)                     # (a, m, theta, phi, 2)
     G_view = facet_grid.calculate_masking(mu, exit_cosine)
-    G_both = np.array([facets.calculate_joint_visibility(edge, G_view, Delta) for edge in point["level_edges"]])
+    G_both = np.array([facets.calculate_joint_visibility(edge, G_view, Delta) for edge in columns.level_edges])
     level_share = np.diff(G_both, axis=0).transpose(1, 2, 0)                       # (a, m, k)
 
     # the lit columns, each a level of a star-facing bin, and the shaded column of each tilt (-1 if there is none: dark)
-    lit = point["cos_incidence"] > 0
-    lit_level, lit_tilt, lit_azimuth = point["level"][lit], point["tilt_bin"][lit], point["azimuth_bin"][lit]
+    lit = columns.lit
+    lit_level, lit_tilt, lit_azimuth = columns.level[lit], columns.tilt_bin[lit], columns.azimuth_bin[lit]
     lit_share = np.zeros(mu.shape + facet_grid.bin_area.shape)
     np.add.at(lit_share, (slice(None), slice(None), lit_tilt, lit_azimuth), level_share[:, :, lit_level])
     shaded_column = np.full(facet_grid.theta.size, -1)
-    shaded_column[point["tilt_bin"][~lit]] = np.flatnonzero(~lit)
+    shaded_column[columns.tilt_bin[~lit]] = np.flatnonzero(~lit)
 
     # projected area seen of each half bin per unit horizontal area, summed over the views: lit, and in the shade
     seen_area = 0.5 * facet_grid.bin_area[:, :, None] * np.maximum(exit_cosine, 0.0) * view_weight[:, :, None, None, None]
@@ -152,14 +153,15 @@ def build_view_weights(facet_grid, point, mu, Delta, view_weight):
 def tabulate_emission(exit_response, B):
     """ returns the intensity of each column's emission and of what it scatters of it, at the exit nodes, (l, n, e) """
 
-    return B.transpose(0, 2, 1) @ exit_response["emitted_per_B"].transpose(0, 2, 1)
+    return B.transpose(0, 2, 1) @ exit_response.emitted_per_B.transpose(0, 2, 1)
 
 
 def tabulate_single_scattering(response, cos_incidence, S, backscatter, beam_weights=None):
     """
     returns the exact single scattering out of the beam at the exit nodes, (l, n_lit, e), for a phase function of 1:
-    omega S / (4 pi) mu0 / (mu0 + mu) [1 - exp(-tau (1/mu0 + 1/mu))], divided by N_S if the surge conserves energy
-    beam_weights: for several beams per column, with cos_incidence then (n_lit, beams) too
+    omega S / (4 pi) mu_inc / (mu_inc + mu) [1 - exp(-tau (1/mu_inc + 1/mu))], divided by N_S if the surge conserves energy
+    cos_incidence: mu_inc of each lit column (n_lit); beam_weights: for several beams per column, with cos_incidence
+    then (n_lit, beams) too
     """
 
     # several beams per column: the columns that a beam meets at the same cosine share its table
@@ -168,8 +170,8 @@ def tabulate_single_scattering(response, cos_incidence, S, backscatter, beam_wei
         for cosine, weight in zip(cos_incidence.T, beam_weights.T):
             lit = np.flatnonzero(weight)
             if lit.size:
-                distinct, which = np.unique(cosine[lit], return_inverse=True)
-                of_beam = tabulate_single_scattering(response, distinct, S, backscatter)[:, which, :]
+                distinct, cosine_index = np.unique(cosine[lit], return_inverse=True)
+                of_beam = tabulate_single_scattering(response, distinct, S, backscatter)[:, cosine_index, :]
                 of_beam *= weight[lit][None, :, None]
                 table[:, lit, :] += of_beam
         return table
@@ -180,13 +182,14 @@ def tabulate_single_scattering(response, cos_incidence, S, backscatter, beam_wei
 
     mu, cos_incidence = make_exit_nodes()[None, None, :], cos_incidence[None, :, None]
 
-    # share of the beam's path that the column holds, which is all of it to rounding where the column is thick
+    # fraction of the path, in along the beam and out along mu, that the column intercepts: all of it to rounding where
+    # the column is thick
     exponent = tau[:, None, None] * (1 / cos_incidence + 1 / mu)
-    held = np.ones(exponent.shape)
+    intercepted_fraction = np.ones(exponent.shape)
     thin = exponent < THICK_EXPONENT
-    held[thin] = -np.expm1(-exponent[thin])
+    intercepted_fraction[thin] = -np.expm1(-exponent[thin])
 
-    return prefactor[:, :, None] * cos_incidence / (cos_incidence + mu) * held
+    return prefactor[:, :, None] * cos_incidence / (cos_incidence + mu) * intercepted_fraction
 
 
 def sum_seen_flux(view_weights, table):
@@ -195,47 +198,51 @@ def sum_seen_flux(view_weights, table):
     return view_weights.reshape(view_weights.shape[0], -1) @ table.reshape(table.shape[0], -1).T
 
 
-def sum_seen_pool(view_weights, exchange_fraction, per_E, U_pool):
-    """ returns the flux seen of the pool's light, which falls as E = U_pool v on each column, (a, l); per_E (l, e) """
+def sum_seen_pool(view_weights, exchange_fraction, scattered_per_E, U_pool):
+    """
+    returns the flux seen of the pool's light U_pool (l), which falls as E = U_pool exchange_fraction on each column, (a, l)
+    scattered_per_E: what a column sends along the exit nodes per unit E, (l, e) (column.ExitResponse)
+    """
 
-    return (np.einsum("ane,n->ae", view_weights, exchange_fraction) @ per_E.T) * U_pool
+    return (np.einsum("ane,n->ae", view_weights, exchange_fraction) @ scattered_per_E.T) * U_pool
 
 
 # ---------------------------------------------------------------- flux of one disk point
-def sum_seen_beam(response, exit_response, columns, views, S, backscatter, B_eq):
+def sum_seen_beam(response, exit_response, columns, views, S, *, backscatter, B_eq):
     """
     returns the flux of the starlight that the lit columns scatter out of the beam toward each of views, as a dict of
     the multiple and the single scattering for a phase function of 1, (a, l) each; it doesn't depend on the temperatures
     views: from build_point_views; B_eq: the equivalent source of the beam in the lit columns (l, j, n_lit)
     """
 
-    lit = columns["cos_incidence"] > 0
+    lit = columns.lit
     cos_incidence, beam_weights = facets.pick_beams(columns)
 
     # intensities of the lit columns at the exit nodes, (l, n_lit, e) each
-    multiple = B_eq.transpose(0, 2, 1) @ exit_response["scattered_per_B"].transpose(0, 2, 1)
+    multiple = B_eq.transpose(0, 2, 1) @ exit_response.scattered_per_B.transpose(0, 2, 1)
     single = tabulate_single_scattering(response, cos_incidence, S, backscatter, beam_weights)
 
     return {name: (sum_seen_flux(view_weights[:, lit], multiple), sum_seen_flux(view_weights[:, lit], single))
             for name, view_weights in views.items()}
 
 
-def calculate_seen_flux(exit_response, point, view_weights, emission, seen_beam, phase_averages=None):
+def calculate_seen_flux(exit_response, point, view_weights, emission, *, observed_beam, phase_averages=None):
     """
     returns the thermal and the reflected flux that a disk point of regolith sends through view_weights (a, n, e), (a, l) each
-    emission: tabulate_emission of its columns; seen_beam: the beam's multiple and single scattering through the same
-    view (sum_seen_beam); phase_averages: single and multiple scattering at each a, (a, l) each, None if isotropic
+    point: the solved point, for its exchange fractions and the pool's spectra; emission: tabulate_emission of its columns
+    observed_beam: the beam's multiple and single scattering through the same view (sum_seen_beam)
+    phase_averages: single and multiple scattering at each a, (a, l) each, None if isotropic
     """
 
-    v = point["exchange_fraction"]
+    exchange_fraction, scattered_per_E = point["exchange_fraction"], exit_response.scattered_per_E
 
     # thermal photons: emitted by the columns, or scattered by them out of the pool
     F_thermal = (sum_seen_flux(view_weights, emission)
-                 + sum_seen_pool(view_weights, v, exit_response["per_E"], point["U_pool_thermal"]))
+                 + sum_seen_pool(view_weights, exchange_fraction, scattered_per_E, point["U_pool_thermal"]))
 
     # stellar photons: multiple and single scattering of the beam in the lit columns, and the pool's starlight in all
-    F_multiple, F_single = seen_beam
-    F_pool = sum_seen_pool(view_weights, v, exit_response["per_E"], point["U_pool_stellar"])
+    F_multiple, F_single = observed_beam
+    F_pool = sum_seen_pool(view_weights, exchange_fraction, scattered_per_E, point["U_pool_stellar"])
 
     if phase_averages is None:
         return F_thermal, F_multiple + F_single + F_pool

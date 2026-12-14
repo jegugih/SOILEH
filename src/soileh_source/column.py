@@ -5,11 +5,13 @@ a fork of RegolithColumn in ../regolith_rt/examples/regolith_eclipse_example.py
 
 symbols: U, D upward and downward diffuse flux [W m^-2 um^-1]; E = D at the top; B Planck function [W m^-2 sr^-1 um^-1]
          S starlight at the planet [W m^-2 um^-1]; tau optical depth; T temperature [K]
+         mu_inc cosine of the beam's incidence angle on a column, which the code spells cos_incidence
 array axes: l wavelength; i, j layers, counted from the top; n columns
 suffixes: _lay at layer centers, _int at layer interfaces
 """
 
 import warnings
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -116,6 +118,20 @@ def calculate_layer_growth(dz_top, z_max, n_layers):
             lower = np.log(growth - 1)
 
     return growth
+
+
+@dataclass
+class ExitResponse:
+    """
+    the intensity leaving the top of a column along each exit cosine e, per unit source (RegolithResponse.calculate_exit_response)
+        emitted_per_B       per unit B_j of emission in layer j, with what the layers scatter of it, (l, e, j)
+        scattered_per_B     per unit B_j of light scattered out of the beam in layer j, (l, e, j)
+        scattered_per_E     per unit diffuse flux E from above, (l, e)
+    """
+
+    emitted_per_B: np.ndarray
+    scattered_per_B: np.ndarray
+    scattered_per_E: np.ndarray
 
 
 class RegolithResponse:
@@ -418,8 +434,8 @@ class RegolithResponse:
         for cosine, weight in zip(cos_incidence.T, beam_weights.T):
             lit = np.flatnonzero(weight)
             if lit.size:
-                distinct, which = np.unique(cosine[lit], return_inverse=True)
-                attenuated = np.exp(minus_tau / distinct[:, None, None])[which]
+                distinct, cosine_index = np.unique(cosine[lit], return_inverse=True)
+                attenuated = np.exp(minus_tau / distinct[:, None, None])[cosine_index]
                 attenuated *= (weight * cosine)[lit][:, None, None] * S[None, :, None]
                 F_beam[lit] += attenuated
 
@@ -455,19 +471,32 @@ class RegolithResponse:
         dT = (T_table[k + 1] - T_table[k])[:, :, None]
         t = (T_lay - T_table[k])[:, :, None] / dT
 
-        # values and slopes there, (j, n, i)
+        # values and slopes of the table there, (j, n, i): copies, which the sums below reuse instead of making new arrays
         j = np.arange(self.n_layers)[:, None]
         value_0, value_1 = self.heating_table[j, k], self.heating_table[j, k + 1]
         slope_0, slope_1 = self.heating_slope_table[j, k], self.heating_slope_table[j, k + 1]
 
-        heating = ((1 + 2 * t) * (1 - t)**2 * value_0 + t * (1 - t)**2 * dT * slope_0
-                   + t**2 * (3 - 2 * t) * value_1 + t**2 * (t - 1) * dT * slope_1)
-        derivative = (6 * t * (t - 1) / dT * (value_0 - value_1) + (3 * t**2 - 4 * t + 1) * slope_0
-                      + (3 * t**2 - 2 * t) * slope_1)
+        # what the derivative takes of the values, before they are reused
+        derivative = value_0 - value_1
+
+        # heating: the four terms of the Hermite polynomial, added up in the first
+        heating = value_0
+        heating *= (1 + 2 * t) * (1 - t)**2
+        heating += t * (1 - t)**2 * dT * slope_0
+        value_1 *= t**2 * (3 - 2 * t)
+        heating += value_1
+        heating += t**2 * (t - 1) * dT * slope_1
+
+        # its derivative: three terms, added up in the difference of the values
+        derivative *= 6 * t * (t - 1) / dT
+        slope_0 *= 3 * t**2 - 4 * t + 1
+        derivative += slope_0
+        slope_1 *= 3 * t**2 - 2 * t
+        derivative += slope_1
 
         return heating.sum(axis=0).T, derivative
 
-    def solve_temperature(self, heating, T_guess, return_residual=False):
+    def solve_temperature(self, heating, T_guess, *, return_residual=False):
         """
         solves radiative heating(T) + heating + K_cond T = 0 for every column at once with Newton's method
         heating: from the starlight, other facets and the interior [W m^-2], (i, n); T_guess [K], (i, n)
@@ -535,9 +564,9 @@ class RegolithResponse:
         leaves lit columns along cos_incidence (n)
         """
 
-        layer_weight = (np.exp(-self.tau_int[:, :-1, None] / cos_incidence)
-                        - np.exp(-self.tau_int[:, 1:, None] / cos_incidence))
-        bottom_weight = np.exp(-self.tau_int[:, -1, None] / cos_incidence) / np.pi
+        attenuation = np.exp(-self.tau_int[:, :, None] / cos_incidence)                                # (l, i + 1, n)
+        layer_weight = attenuation[:, :-1] - attenuation[:, 1:]
+        bottom_weight = attenuation[:, -1] / np.pi
 
         return layer_weight, bottom_weight
 
@@ -563,8 +592,8 @@ class RegolithResponse:
     def calculate_emergent_beam(self, cos_incidence, B_eq, backscatter=None):
         """
         returns what lit columns send back toward the star of the beam, whatever their temperatures, (l, n) each: the
-        intensity of its multiple scattering, and the share 1 - exp(-2 tau / mu0) of its single scattering that the
-        column holds; B_eq: the beam's equivalent source (l, j, n)
+        intensity of its multiple scattering, and the fraction 1 - exp(-2 tau / mu_inc) of the beam's path, in and back
+        out, that the column intercepts, which its single scattering takes; B_eq: the beam's equivalent source (l, j, n)
         """
 
         layer_weight, bottom_weight = self.calculate_exit_weights(cos_incidence)
@@ -582,21 +611,20 @@ class RegolithResponse:
         emergent_beam: from calculate_emergent_beam; backscatter: its averages are those of the observer's phase angle
         """
 
-        I_multiple, held = emergent_beam
+        I_multiple, intercepted_fraction = emergent_beam
         omega_true, _, normalization = pick_single_scattering(self.omega, self.tau_int[:, -1], backscatter, cos_incidence)
         if backscatter is None:
-            return I_multiple + I_pool + omega_true[:, None] * S[:, None] / (8 * np.pi) * held
+            return I_multiple + I_pool + omega_true[:, None] * S[:, None] / (8 * np.pi) * intercepted_fraction
 
         boost = np.reshape(backscatter["single_scattering"], (-1, 1)) / normalization
-        I_single = omega_true[:, None] * boost * S[:, None] / (8 * np.pi) * held
+        I_single = omega_true[:, None] * boost * S[:, None] / (8 * np.pi) * intercepted_fraction
 
         return I_multiple * backscatter["multiple_scattering"][:, None] + I_pool + I_single
 
     def calculate_exit_response(self, exit_cosines):
         """
-        returns the intensity leaving the top along each exit cosine, per unit source, for an observer away from the star:
-        per unit B_j of emission (l, e, j), per unit B_j of light scattered out of the beam (l, e, j), per unit E (l, e)
-        it doesn't depend on the column, so one serves every column and disk point
+        returns the ExitResponse: the intensity leaving the top along each exit cosine, per unit source, for an observer
+        away from the star; it doesn't depend on the column, so one serves every column and disk point
         """
 
         # share of each layer's source, and of the light coming up through the bottom, that leaves along each exit cosine
@@ -607,9 +635,10 @@ class RegolithResponse:
         # what the layers scatter of a unit source in layer j and of a unit diffuse flux from above, then the emission itself
         scattered_per_B = layer_weight @ self.scattering_per_B + bottom_weight[:, :, None] * self.U_bottom_per_B[:, None, :]
         emitted_per_B = scattered_per_B + self.one_minus_omega[:, None, None] * layer_weight
-        per_E = np.sum(layer_weight * self.scattering_per_E[:, None, :], axis=2) + bottom_weight * self.U_bottom_per_E[:, None]
+        scattered_per_E = (np.sum(layer_weight * self.scattering_per_E[:, None, :], axis=2)
+                           + bottom_weight * self.U_bottom_per_E[:, None])
 
-        return dict(emitted_per_B=emitted_per_B, scattered_per_B=scattered_per_B, per_E=per_E)
+        return ExitResponse(emitted_per_B=emitted_per_B, scattered_per_B=scattered_per_B, scattered_per_E=scattered_per_E)
 
 
 def build_regolith_response(params, lam, dlam, omega_star, delta_star):
@@ -617,8 +646,8 @@ def build_regolith_response(params, lam, dlam, omega_star, delta_star):
 
     z_max_mult, n_layers = pick_depth_grid(params, omega_star, delta_star)
 
-    return RegolithResponse(lam, dlam, omega_star, delta_star, params["k_cond"], n_layers, params["dz_top_frac"],
-                            z_max_mult, exact_angles=params["exact_angles"])
+    return RegolithResponse(lam, dlam, omega_star, delta_star, params["k_cond"], n_layers=n_layers,
+                            dz_top_frac=params["dz_top_frac"], z_max_mult=z_max_mult, exact_angles=params["exact_angles"])
 
 
 def pick_depth_grid(params, omega_star, delta_star):

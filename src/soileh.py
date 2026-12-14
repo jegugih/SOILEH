@@ -82,27 +82,31 @@ def run_soileh(params, response=None, verbose=True, check_response=True):
     phases = phase_curve.prepare_phases(params, lam, backscatter, theta_star) if has_phase_curve else None
     shares_disk = has_eclipse and has_phase_curve and phase_lighting == eclipse_lighting
 
-    def solve_disk(lighting, map_points, seen_at_eclipse, phases):
-        """ solves the disk points for one Lighting, for the eclipse spectrum or for the phase curve alone """
-        return disk.solve_disk(params, response, exit_response, system, backscatter, backscatter_zero_phase, theta_star, lighting,
-                               map_points, seen_at_eclipse, phases)
-
     # solve the disk points in parallel threads (NumPy releases the GIL)
     n_threads = params["n_threads"] or min(params["n_mu"], os.cpu_count())
     with ThreadPoolExecutor(n_threads) as threads:
-        eclipse_disk = solve_disk(eclipse_lighting, threads.map, True, phases if shares_disk else None) if has_eclipse else None
+
+        def solve_disk(lighting, *, seen_at_eclipse, phases):
+            """ solves the disk points for one Lighting, for the eclipse spectrum or for the phase curve alone """
+            return disk.solve_disk(params, response, system, lighting, theta_star=theta_star, exit_response=exit_response,
+                                   backscatter=backscatter, backscatter_zero_phase=backscatter_zero_phase, phases=phases,
+                                   seen_at_eclipse=seen_at_eclipse, map_points=threads.map)
+
+        eclipse_disk = None
+        if has_eclipse:
+            eclipse_disk = solve_disk(eclipse_lighting, seen_at_eclipse=True, phases=phases if shares_disk else None)
 
         # the disk points seen from each phase angle of a phase curve, solved again if its lighting differs from the eclipse's
         phase_disk, observed_phases = None, None
         if has_phase_curve:
-            phase_disk = eclipse_disk if shares_disk else solve_disk(phase_lighting, threads.map, False, phases)
-            observed_phases = phase_curve.calculate_phase_curve(params, response, exit_response, phase_disk, system, F_star,
-                                                                phases, theta_star)
-            observed_phases.update(observables.summarize_disk(phase_disk, system, dlam, params["return_albedos"]))
+            phase_disk = eclipse_disk if shares_disk else solve_disk(phase_lighting, seen_at_eclipse=False, phases=phases)
+            observed_phases = phase_curve.calculate_phase_curve(params, response, phase_disk, system, F_star, phases,
+                                                                exit_response=exit_response, theta_star=theta_star)
+            observed_phases.update(observables.summarize_disk(phase_disk, system, dlam, return_albedos=params["return_albedos"]))
 
     # collect the results: what the run shares, then each solution of the disk with its own lighting and diagnostics
-    out = dict(lam=lam, dlam=dlam, Fstar=F_star, ssa=omega_star, delta=delta_star, T_max=system["T_max"], S_bol=system["S_bol"],
-               F_int=system["F_int"], z=response.z_lay, response=response, alpha=alpha, theta_star=theta_star, backscatter=backscatter,
+    out = dict(lam=lam, dlam=dlam, Fstar=F_star, ssa=omega_star, delta=delta_star, T_max=system.T_max, S_bol=system.S_bol,
+               F_int=system.F_int, z=response.z_lay, response=response, alpha=alpha, theta_star=theta_star, backscatter=backscatter,
                eclipse=None, phase_curve=observed_phases)
     if has_eclipse:
         out["eclipse"] = observables.summarize_eclipse(params, response, eclipse_disk, system, F_star, alpha)

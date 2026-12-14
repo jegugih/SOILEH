@@ -1,4 +1,11 @@
-""" statistics of the rough surface: facet slopes, shadowing, masking toward an observer, and the exchange of light between facets """
+"""
+statistics of the rough surface: facet slopes, shadowing, masking toward an observer, and the exchange of light between facets
+symbols: mu0 cosine of the stellar zenith angle at a disk point; mu_inc cosine of the incidence angle on a facet, which
+the code spells cos_incidence; theta, phi tilt and azimuth of a facet [rad]
+"""
+
+from dataclasses import dataclass, fields
+from typing import Optional
 
 import numpy as np
 
@@ -61,16 +68,64 @@ def calculate_joint_visibility(G_star, G_view, azimuth_difference):
     return np.where(seen_and_lit, G2, 0.0)
 
 
+@dataclass
+class FacetColumns:
+    """
+    the columns of one disk point, as arrays over the columns n: the lit columns first, one per star-facing bin (and per
+    level under a stellar disk), then one for the shadowed area of each tilt bin
+        cos_incidence       mu_inc of the beam on a lit column, under a stellar disk its irradiance over S; 0 in the shade
+        area                true area per unit horizontal area
+        tilt_bin, azimuth_bin, level    the bins of each column; azimuth_bin and level are -1 in the shade
+        visible_weight      share of what the observer in line with the star sees of the point
+        smith_G             Smith's lit share of the star-facing area, as that observer sees it
+        level_edges         lit shares G that bound the levels of lit columns (k + 1)
+        sky_fraction, exchange_fraction     shares of a column's emission that reach the sky and that other facets catch
+        cos_theta           cosine of each column's tilt
+    under a stellar disk also:
+        horizontal_flux     irradiance of a horizontal surface over S
+        beam_cosines, beam_weights      mu_inc and weight of each beam on each lit column, (n_lit, beams)
+    """
+
+    cos_incidence: np.ndarray
+    area: np.ndarray
+    tilt_bin: np.ndarray
+    azimuth_bin: np.ndarray
+    level: np.ndarray
+    visible_weight: np.ndarray
+    smith_G: float
+    level_edges: np.ndarray
+    sky_fraction: np.ndarray
+    exchange_fraction: np.ndarray
+    cos_theta: np.ndarray
+    horizontal_flux: Optional[float] = None
+    beam_cosines: Optional[np.ndarray] = None
+    beam_weights: Optional[np.ndarray] = None
+
+    @property
+    def lit(self):
+        """ which columns the star lights, (n) """
+        return self.cos_incidence > 0
+
+    @property
+    def has_beams(self):
+        """ whether the columns stand under a stellar disk, each lit one with several beams """
+        return self.beam_cosines is not None
+
+    def list_fields(self):
+        """ returns the fields that are set as a dict by name, for the disk point that run_soileh() returns """
+        return {field.name: getattr(self, field.name) for field in fields(self) if getattr(self, field.name) is not None}
+
+
 def pick_beams(columns):
     """
-    returns the incidence cosines of the lit columns and the weights of their beams: (n_lit) and None for a point star,
+    returns mu_inc of the lit columns and the weights of their beams: (n_lit) and None for a point star,
     (n_lit, beams) each under a stellar disk
     """
 
-    if "beam_cosines" in columns:
-        return columns["beam_cosines"], columns["beam_weights"]
+    if columns.has_beams:
+        return columns.beam_cosines, columns.beam_weights
 
-    return columns["cos_incidence"][columns["cos_incidence"] > 0], None
+    return columns.cos_incidence[columns.lit], None
 
 
 class FacetGrid:
@@ -81,7 +136,7 @@ class FacetGrid:
     disk_sources: the stellar disk for soft shadows (stellar_disk.make_disk_sources); None is a point star
     """
 
-    def __init__(self, rms, n_theta=8, n_phi=8, n_sky=400, lit_sky_fractions=False, disk_sources=None):
+    def __init__(self, rms, n_theta=8, n_phi=8, *, n_sky=400, lit_sky_fractions=False, disk_sources=None):
 
         self.rms = float(rms)
         self.lit_sky_fractions = bool(lit_sky_fractions) and self.rms > 0
@@ -120,11 +175,10 @@ class FacetGrid:
         # the rest goes to other facets
         self.exchange_fraction = np.clip(1.0 - self.sky_fraction, 0.0, 1.0)
 
-    def build_columns(self, mu0, rerad=True, keep_shaded=None):
+    def build_columns(self, mu0, *, rerad=True, keep_shaded=None):
         """
-        builds the columns of one disk point with stellar zenith cosine mu0, as a dict of arrays over the columns:
-        one lit column per star-facing bin and the shadowed area of each tilt bin (cos_incidence = 0, azimuth_bin = -1,
-        level = -1); mu0 <= 0 is the night side, all of it shadowed
+        builds the columns of one disk point with stellar zenith cosine mu0, as FacetColumns: one lit column per
+        star-facing bin and the shadowed area of each tilt bin; mu0 <= 0 is the night side, all of it shadowed
         rerad: the facets exchange light; keep_shaded: the shadowed area gets its columns, by default with rerad only,
         since without exchange nothing heats it but the interior
         level_edges: Smith's lit share of the star-facing area, as the edges [0, G] of the one level of lit columns
@@ -132,7 +186,7 @@ class FacetGrid:
 
         keep_shaded = rerad if keep_shaded is None else keep_shaded
         if self.disk_sources is not None:
-            return self.build_soft_columns(mu0, rerad, keep_shaded)
+            return self.build_soft_columns(mu0, rerad=rerad, keep_shaded=keep_shaded)
 
         # incidence cosine and true area of every bin
         sin_zenith = np.sqrt(1 - mu0**2)
@@ -146,28 +200,21 @@ class FacetGrid:
 
         # lit columns
         tilt_bin, azimuth_bin = np.nonzero(facing)
-        columns = dict(cos_incidence=cos_incidence[facing], area=bin_area[facing] * smith_G, tilt_bin=tilt_bin,
-                       azimuth_bin=azimuth_bin, visible_weight=bin_area[facing] * smith_G * cos_incidence[facing] / mu0,
-                       smith_G=smith_G, level=np.zeros(tilt_bin.size, dtype=int), level_edges=np.array([0.0, smith_G]))
+        arrays = dict(cos_incidence=cos_incidence[facing], area=bin_area[facing] * smith_G, tilt_bin=tilt_bin,
+                      azimuth_bin=azimuth_bin, level=np.zeros(tilt_bin.size, dtype=int),
+                      visible_weight=bin_area[facing] * smith_G * cos_incidence[facing] / mu0)
 
         # shadowed columns, which the observer doesn't see at zero phase
         if keep_shaded:
             shadowed_area = self.tilt_area - (bin_area * facing).sum(axis=1) * smith_G
-            shadowed = shadowed_area > MIN_SHADOWED_SHARE * self.tilt_area
-            zeros = np.zeros(np.count_nonzero(shadowed))
-            columns.update(cos_incidence=np.r_[columns["cos_incidence"], zeros],
-                           area=np.r_[columns["area"], shadowed_area[shadowed]],
-                           tilt_bin=np.r_[tilt_bin, np.nonzero(shadowed)[0]],
-                           azimuth_bin=np.r_[azimuth_bin, np.full(zeros.size, -1)],
-                           level=np.r_[columns["level"], np.full(zeros.size, -1)],
-                           visible_weight=np.r_[columns["visible_weight"], zeros])
+            arrays = self.append_shaded_columns(arrays, shadowed_area, visible_shaded=np.zeros(self.theta.size))
 
-        return self.add_exchange_fractions(columns, mu0, facing[None], rerad)
+        return self.finish_columns(arrays, mu0, rerad, smith_G=smith_G, level_edges=np.array([0.0, smith_G]), lit_levels=facing[None])
 
-    def build_soft_columns(self, mu0, rerad=True, keep_shaded=True):
+    def build_soft_columns(self, mu0, *, rerad=True, keep_shaded=True):
         """
         builds the columns of one disk point under the stellar disk, whose center stands at zenith cosine mu0 (down to
-        -sin(theta_star), the twilight): as build_columns, but each source of the disk casts its own shadows
+        -sin(theta_star), the twilight): FacetColumns as build_columns, but each source of the disk casts its own shadows
         the lit area of a bin is split into N_SHADOW_LEVELS: Smith's lit share G rises with a source's elevation, and a
         point that a low source lights is lit by the higher ones too, so the level between two values of G gets the
         light of the sources above it only; the lowest level sees the whole disk and the higher ones are penumbra
@@ -217,45 +264,53 @@ class FacetGrid:
         seen_share = np.clip(np.minimum(level_edges[1:], smith_G) - level_edges[:-1], 0.0, None)
         visible_weight = seen_area[tilt_bin, azimuth_bin] * seen_share[level]
 
-        columns = dict(cos_incidence=irradiance[lit_levels], area=area, tilt_bin=tilt_bin, azimuth_bin=azimuth_bin,
-                       visible_weight=visible_weight, smith_G=smith_G, level=level, level_edges=level_edges,
-                       horizontal_flux=flux.sum(),
-                       beam_cosines=beam_cosines.transpose(1, 0, 2).reshape(level.size, 2 * source_mu.size),
-                       beam_weights=beam_weights.reshape(level.size, 2 * source_mu.size))
+        arrays = dict(cos_incidence=irradiance[lit_levels], area=area, tilt_bin=tilt_bin, azimuth_bin=azimuth_bin, level=level,
+                      visible_weight=visible_weight)
 
-        # shadowed columns
+        # shadowed columns, of which the observer sees what is left of Smith's share
         if keep_shaded:
             n_tilts = self.theta.size
             shadowed_area = self.tilt_area - np.bincount(tilt_bin, weights=area, minlength=n_tilts)
-            shadowed = shadowed_area > MIN_SHADOWED_SHARE * self.tilt_area
             seen_shadowed = smith_G * seen_area.sum(axis=1) - np.bincount(tilt_bin, weights=visible_weight, minlength=n_tilts)
-            zeros = np.zeros(np.count_nonzero(shadowed))
-            columns.update(cos_incidence=np.r_[columns["cos_incidence"], zeros],
-                           area=np.r_[area, shadowed_area[shadowed]],
-                           tilt_bin=np.r_[tilt_bin, np.nonzero(shadowed)[0]],
-                           azimuth_bin=np.r_[azimuth_bin, np.full(zeros.size, -1)],
-                           level=np.r_[level, np.full(zeros.size, -1)],
-                           visible_weight=np.r_[visible_weight, np.maximum(seen_shadowed[shadowed], 0.0)])
+            arrays = self.append_shaded_columns(arrays, shadowed_area, visible_shaded=np.maximum(seen_shadowed, 0.0))
 
-        return self.add_exchange_fractions(columns, mu0, lit_levels, rerad)
+        return self.finish_columns(arrays, mu0, rerad, smith_G=smith_G, level_edges=level_edges, lit_levels=lit_levels,
+                                   horizontal_flux=flux.sum(),
+                                   beam_cosines=beam_cosines.transpose(1, 0, 2).reshape(level.size, 2 * source_mu.size),
+                                   beam_weights=beam_weights.reshape(level.size, 2 * source_mu.size))
 
-    def add_exchange_fractions(self, columns, mu0, lit_levels, rerad):
+    def append_shaded_columns(self, arrays, shadowed_area, visible_shaded):
         """
-        adds to the columns the share of their emission that reaches the sky and the share that other facets catch:
-        by tilt only, or apart for the lit and the shaded areas; lit_levels: the bins lit in each level (k, n_theta, n_phi)
+        returns the arrays of the lit columns followed by one column for the shadowed area of each tilt bin that has any
+        shadowed_area: per tilt bin; visible_shaded: what the observer in line with the star sees of it, per tilt bin
         """
 
-        tilt_bin = columns["tilt_bin"]
-        columns["sky_fraction"] = self.sky_fraction[tilt_bin]
+        shadowed = shadowed_area > MIN_SHADOWED_SHARE * self.tilt_area
+        n_shaded = np.count_nonzero(shadowed)
+
+        return dict(cos_incidence=np.r_[arrays["cos_incidence"], np.zeros(n_shaded)],
+                    area=np.r_[arrays["area"], shadowed_area[shadowed]],
+                    tilt_bin=np.r_[arrays["tilt_bin"], np.nonzero(shadowed)[0]],
+                    azimuth_bin=np.r_[arrays["azimuth_bin"], np.full(n_shaded, -1)],
+                    level=np.r_[arrays["level"], np.full(n_shaded, -1)],
+                    visible_weight=np.r_[arrays["visible_weight"], visible_shaded[shadowed]])
+
+    def finish_columns(self, arrays, mu0, rerad, *, smith_G, level_edges, lit_levels, **beams):
+        """
+        returns the FacetColumns of the arrays, with the share of each column's emission that reaches the sky and the share
+        that other facets catch: by tilt only, or apart for the lit and the shaded areas
+        lit_levels: the bins lit in each level (k, n_theta, n_phi); beams: the fields of a stellar disk
+        """
+
+        tilt_bin, azimuth_bin, level = arrays["tilt_bin"], arrays["azimuth_bin"], arrays["level"]
+        sky_fraction = self.sky_fraction[tilt_bin]
         if self.lit_sky_fractions:
-            lit_sky_fraction, shaded_sky_fraction = self.calculate_sky_fractions_by_light(mu0, columns["level_edges"], lit_levels)
-            columns["sky_fraction"] = np.where(columns["level"] >= 0,
-                                               lit_sky_fraction[columns["level"], tilt_bin, columns["azimuth_bin"]],
-                                               shaded_sky_fraction[tilt_bin])
-        columns["exchange_fraction"] = np.clip(1.0 - columns["sky_fraction"], 0.0, 1.0) if rerad else np.zeros(tilt_bin.size)
-        columns["cos_theta"] = self.cos_theta[tilt_bin]
+            lit_sky_fraction, shaded_sky_fraction = self.calculate_sky_fractions_by_light(mu0, level_edges, lit_levels)
+            sky_fraction = np.where(level >= 0, lit_sky_fraction[level, tilt_bin, azimuth_bin], shaded_sky_fraction[tilt_bin])
+        exchange_fraction = np.clip(1.0 - sky_fraction, 0.0, 1.0) if rerad else np.zeros(tilt_bin.size)
 
-        return columns
+        return FacetColumns(**arrays, smith_G=smith_G, level_edges=level_edges, sky_fraction=sky_fraction,
+                            exchange_fraction=exchange_fraction, cos_theta=self.cos_theta[tilt_bin], **beams)
 
     def calculate_sky_fractions_by_light(self, mu0, level_edges, lit_levels):
         """

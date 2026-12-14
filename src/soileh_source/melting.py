@@ -68,7 +68,7 @@ def calculate_melt_temperature(lam, dlam, mu0, S, F_int, n):
     return T
 
 
-def solve_melt_point(response, mu0, S, F_int, n, return_albedos=False):
+def solve_melt_point(response, mu0, S, F_int, n, *, return_albedos=False):
     """
     solves one disk point covered by melt, and returns the same dict as disk_point.solve_disk_point
     the specular reflection adds nothing to its diffuse intensity; observables.calculate_planet_flux adds the glint
@@ -183,7 +183,7 @@ def make_split_nodes(mu_edge, n_mu):
             np.r_[np.zeros(n_mu, dtype=bool), np.ones(n_mu, dtype=bool)])
 
 
-def apply_melt(params, response, mu, mu_weight, disk_points, solve_regolith, S, F_int, map_points=map):
+def apply_melt(params, response, mu, mu_weight, disk_points, solve_regolith, *, S, F_int, map_points=map):
     """
     replaces the cap around the substellar point where the regolith exceeds melt_T by melt
     solve_regolith(mu0): solves a disk point of regolith; returns the new nodes, weights and disk points, and the diagnostics
@@ -224,7 +224,8 @@ def apply_melt(params, response, mu, mu_weight, disk_points, solve_regolith, S, 
     if is_replaced:
         mu, mu_weight, replaced = make_split_nodes(mu_edge, mu.size)
         regolith_points = map_points(solve_regolith, mu[~replaced])
-        disk_points = [solve_melt_point(response, mu0, S, F_int, n, params["return_albedos"]) if melted else next(regolith_points)
+        disk_points = [solve_melt_point(response, mu0, S, F_int, n, return_albedos=params["return_albedos"]) if melted
+                       else next(regolith_points)
                        for mu0, melted in zip(mu, replaced)]
         mu_liquid = find_liquid_edge(mu_edge, T_solidus, calculate_temperature)
 

@@ -6,6 +6,9 @@ are cast by a point star, or with soft shadows by the stellar disk, which also l
 array axes: a phase angles; l wavelength; j layers; n columns; e exit nodes
 """
 
+from dataclasses import dataclass
+from typing import Optional
+
 import numpy as np
 
 from soileh_source import grids
@@ -22,11 +25,23 @@ from soileh_source.observer import (EXIT_PANEL_EDGES, N_EXIT_NODES, N_RING_NODES
 
 
 # ---------------------------------------------------------------- the phase angles
+@dataclass
+class PhaseGeometry:
+    """
+    the phase angles of a phase curve (prepare_phases)
+        alpha       the phase angles [rad], (a)
+        averages    the single and the multiple scattering of the phase function and the surges at each, (a, l) each;
+                    None if the scattering is isotropic
+    """
+
+    alpha: np.ndarray
+    averages: Optional[tuple]
+
+
 def prepare_phases(params, lam, backscatter, theta_star):
     """
-    returns the phase angles of params["phase_curve_angles"] as a dict: alpha [rad], and averages, the single and the
-    multiple scattering of the phase function and the surges at each, (a, l) each, None if the scattering is isotropic
-    the disk points take it when they are solved (disk_point.solve_disk_point), and keep what each ring sends to every alpha
+    returns the PhaseGeometry of params["phase_curve_angles"]; the disk points take it when they are solved
+    (disk_point.solve_disk_point), and keep what each ring sends to every alpha
     """
 
     alpha = np.radians(np.atleast_1d(np.asarray(params["phase_curve_angles"], dtype=float)))
@@ -40,7 +55,7 @@ def prepare_phases(params, lam, backscatter, theta_star):
         phase_averages = (np.array([np.broadcast_to(single, lam.shape) for single, _ in averages]),
                           np.array([multiple for _, multiple in averages]))
 
-    return dict(alpha=alpha, averages=phase_averages)
+    return PhaseGeometry(alpha=alpha, averages=phase_averages)
 
 
 # ---------------------------------------------------------------- one ring of constant mu0
@@ -62,32 +77,37 @@ def calculate_melt_ring_flux(point, mu0, alpha, n, lam):
     return np.outer(emission, planck.calculate_planck(lam, np.array(point["T"][0, 0])))
 
 
-def calculate_night_flux(response, exit_response, facet_grid, night_point, alpha, n_mu, night_edge=0.0):
+def calculate_night_flux(response, exit_response, facet_grid, night_point, alpha, *, n_mu, night_edge=0.0):
     """
     returns the thermal flux toward the observer of the night side, (a, l), on n_mu Gauss rings in mu0 < -night_edge;
     its columns, heated from below only, are the same everywhere since nothing carries heat sideways
+    night_point: one solved point of the night side (disk_point.solve_disk_point)
     """
 
+    # the same columns seen on every ring of the night side: add up the view weights of the rings
     node, node_weight = grids.make_gauss_nodes(n_mu)
-    view_weights = sum((1.0 - night_edge) * weight
-                       * observer.build_view_weights(facet_grid, night_point, *make_ring_nodes(-(night_edge + (1.0 - night_edge) * mu0), alpha))
-                       for mu0, weight in zip(node, node_weight))
+    view_weights = 0
+    for node_mu, weight in zip(node, node_weight):
+        ring_mu0 = -(night_edge + (1.0 - night_edge) * node_mu)
+        ring_views = observer.build_view_weights(facet_grid, night_point["columns"], *make_ring_nodes(ring_mu0, alpha))
+        view_weights = view_weights + (1.0 - night_edge) * weight * ring_views
     B = planck.calculate_planck(response.lam, night_point["T"])
 
     return (observer.sum_seen_flux(view_weights, observer.tabulate_emission(exit_response, B))
-            + observer.sum_seen_pool(view_weights, night_point["exchange_fraction"], exit_response["per_E"],
+            + observer.sum_seen_pool(view_weights, night_point["exchange_fraction"], exit_response.scattered_per_E,
                                      night_point["U_pool_thermal"]))
 
 
 # ---------------------------------------------------------------- the phase curve
-def calculate_phase_curve(params, response, exit_response, disk, system, F_star, phases, theta_star):
+def calculate_phase_curve(params, response, disk, system, F_star, phases, *, exit_response, theta_star):
     """
     calculates the planet's flux toward the observer at each of params["phase_curve_angles"], as a dict (README.md, "Phase curves")
     disk: the disk points to look at (disk.DiskSolution), solved with phases, which is prepare_phases of the same params
-    F_star: flux at the stellar surface [W m^-2 um^-1]; exit_response: response.calculate_exit_response(observer.make_exit_nodes())
+    system: the starlight and the internal heat (observables.PlanetSystem); F_star: flux at the stellar surface [W m^-2 um^-1]
+    exit_response: response.calculate_exit_response(observer.make_exit_nodes()); theta_star: angular radius of the star [rad]
     """
 
-    alpha, lam, S = phases["alpha"], response.lam, system["S"]
+    alpha, lam, S = phases.alpha, response.lam, system.S
     facet_grid, mu, mu_weight, disk_points, melt = disk.facet_grid, disk.mu, disk.mu_weight, disk.points, disk.melt
 
     # the rings of the day side: regolith, whose flux toward each alpha the points have kept, or melt
@@ -112,10 +132,10 @@ def calculate_phase_curve(params, response, exit_response, disk, system, F_star,
             F_thermal, F_reflected = F_thermal + weight * ring[0], F_reflected + weight * ring[1]
 
     # the night side, if heated from below; without internal heat it is dark
-    has_night_side = bool(system["F_int"] > 0)
+    has_night_side = bool(system.F_int > 0)
     if has_night_side:
         F_thermal = F_thermal + calculate_night_flux(response, exit_response, facet_grid, disk.solve_regolith(night_mu0), alpha,
-                                                     params["n_mu"], night_edge)
+                                                     n_mu=params["n_mu"], night_edge=night_edge)
 
     # the melt's glint: a mirror sphere reflects R(alpha/2) / 4 of S, if melt covers the point halfway between star and observer
     glint = np.zeros(alpha.size, dtype=bool)
@@ -127,7 +147,7 @@ def calculate_phase_curve(params, response, exit_response, disk, system, F_star,
     # collect the results
     F_planet = F_thermal + F_reflected
     flux_ratio, flux_ratio_thermal, flux_ratio_reflected = [
-        observables.calculate_eclipse_depth(F, F_star, system["radius_ratio_squared"]) for F in (F_planet, F_thermal, F_reflected)]
+        observables.calculate_eclipse_depth(F, F_star, system.radius_ratio_squared) for F in (F_planet, F_thermal, F_reflected)]
 
     return dict(phase_angle=np.degrees(alpha), Fp=F_planet, Fp_thermal=F_thermal, Fp_reflected=F_reflected, flux_ratio=flux_ratio,
                 flux_ratio_thermal=flux_ratio_thermal, flux_ratio_reflected=flux_ratio_reflected, glint=glint,

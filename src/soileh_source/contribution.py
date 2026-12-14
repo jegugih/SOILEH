@@ -8,32 +8,36 @@ import numpy as np
 DEPTH_FRACTIONS = (0.1, 0.5, 0.9)       # shares of a contribution that lie above the depths reported
 
 
-def calculate_point_contributions(response, columns, lit, B, E_thermal, heating_beam, U_pool_stellar, view_weights=None,
+def calculate_point_contributions(response, columns, B, E_thermal, heating_beam, U_pool_stellar, *, view_weights=None,
                                   exit_response=None):
     """
     returns the contributions of one disk point, as a dict:
         stellar_heating     starlight absorbed in each layer of each column [W m^-2], from the beam and from other facets, (i, n)
         emission_by_layer   thermal intensity toward the observer that each layer emits, summed over the visible columns (l, i)
         emission_from_pool  the rest of the thermal intensity: light from other facets that the columns scatter (l)
-    a layer's emission counts wherever it is scattered on the way out; B: Planck function of the layers (l, j, n)
+    a layer's emission counts wherever it is scattered on the way out
+    columns: the facets.FacetColumns of the point; B: Planck function of the layers (l, j, n); E_thermal: the pool's
+    thermal light on each column (l, n); heating_beam: of the lit columns (i, n_lit)
     view_weights: what the observer sees of every column at the exit nodes of exit_response (n, e), under a stellar disk
     """
 
+    lit = columns.lit
+
     # starlight absorbed: the beam in the lit columns, and the pool's starlight in all
-    stellar_heating = np.outer(response.heating_per_E.T @ U_pool_stellar, columns["exchange_fraction"])
+    stellar_heating = np.outer(response.heating_per_E.T @ U_pool_stellar, columns.exchange_fraction)
     stellar_heating[:, lit] += heating_beam
 
     # thermal light toward the observer under a stellar disk: every column, through the exit nodes
     if view_weights is not None:
-        emission_by_layer = np.einsum("lje,lej->lj", B @ view_weights, exit_response["emitted_per_B"])
-        emission_from_pool = np.sum(exit_response["per_E"] * (E_thermal @ view_weights), axis=1)
+        emission_by_layer = np.einsum("lje,lej->lj", B @ view_weights, exit_response.emitted_per_B)
+        emission_from_pool = np.sum(exit_response.scattered_per_E * (E_thermal @ view_weights), axis=1)
         return dict(stellar_heating=stellar_heating, emission_by_layer=emission_by_layer, emission_from_pool=emission_from_pool)
 
     # thermal light toward the observer: each lit column along its own exit cosine, which at zero phase is its incidence
-    visible_weight = columns["visible_weight"][lit]
-    exit_response = response.calculate_exit_response(columns["cos_incidence"][lit])
-    emission_by_layer = np.einsum("n,lnj,ljn->lj", visible_weight, exit_response["emitted_per_B"], B[:, :, lit])
-    emission_from_pool = (exit_response["per_E"] * E_thermal[:, lit]) @ visible_weight
+    visible_weight = columns.visible_weight[lit]
+    along_incidence = response.calculate_exit_response(columns.cos_incidence[lit])
+    emission_by_layer = np.einsum("n,lnj,ljn->lj", visible_weight, along_incidence.emitted_per_B, B[:, :, lit])
+    emission_from_pool = (along_incidence.scattered_per_E * E_thermal[:, lit]) @ visible_weight
 
     return dict(stellar_heating=stellar_heating, emission_by_layer=emission_by_layer, emission_from_pool=emission_from_pool)
 

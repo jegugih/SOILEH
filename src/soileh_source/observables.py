@@ -1,5 +1,7 @@
 """ sums the disk points into what is observed: planet flux, eclipse depth and albedos """
 
+from dataclasses import dataclass
+
 import numpy as np
 
 from soileh_source import contribution
@@ -8,9 +10,27 @@ from soileh_source import phys_const as pc
 from soileh_source import planck
 
 
+@dataclass
+class PlanetSystem:
+    """
+    the starlight and the internal heat at the planet
+        S                       starlight at the planet [W m^-2 um^-1], (l)
+        S_bol                   its sum over wavelength [W m^-2]
+        T_max                   dayside temperature of a bare rock without albedo or redistribution [K]
+        F_int                   internal heat flux [W m^-2]
+        radius_ratio_squared    (R_planet / R_star)^2
+    """
+
+    S: np.ndarray
+    S_bol: float
+    T_max: float
+    F_int: float
+    radius_ratio_squared: float
+
+
 def calculate_system(params, F_star, dlam):
     """
-    calculates the starlight and the internal heat at the planet, as a dict
+    calculates the starlight and the internal heat at the planet, as a PlanetSystem
     F_star: flux at the stellar surface [W m^-2 um^-1]; dlam [um]
     """
 
@@ -24,7 +44,7 @@ def calculate_system(params, F_star, dlam):
         raise ValueError("neither the star nor the interior heats the planet: the stellar spectrum sums to "
                          f"{S_bol:g} W m^-2 on this wavelength grid and T_int = {params['T_int']:g} K")
 
-    return dict(S=S, S_bol=S_bol, T_max=T_max, F_int=F_int, radius_ratio_squared=(R_planet / R_star)**2)
+    return PlanetSystem(S=S, S_bol=S_bol, T_max=T_max, F_int=F_int, radius_ratio_squared=(R_planet / R_star)**2)
 
 
 def calculate_planet_flux(mu, mu_weight, disk_points, melt, alpha, S):
@@ -68,10 +88,10 @@ def calculate_sky_albedos(disk, system, dlam):
     twilight zone, which the reflected light then counts too
     """
 
-    S = np.where(system["S"] > 0, system["S"], np.nan)
+    S = np.where(system.S > 0, system.S, np.nan)
     F_to_sky = np.array([point["F_reflected_to_sky"] for point in disk.points])
     if not disk.lighting.soft_shadows:
-        return dict(A_s=2 * disk.mu_weight @ F_to_sky / S, A_B=float(2 * disk.mu_weight @ (F_to_sky @ dlam) / system["S_bol"]),
+        return dict(A_s=2 * disk.mu_weight @ F_to_sky / S, A_B=float(2 * disk.mu_weight @ (F_to_sky @ dlam) / system.S_bol),
                     starlight_caught=1.0)
 
     # horizontal flux of the stellar disk at each point, over S; a point of melt keeps the point star's
@@ -81,7 +101,7 @@ def calculate_sky_albedos(disk, system, dlam):
         reflected = reflected + 2 * weight * point["F_reflected_to_sky"]
         caught += 2 * weight * point["horizontal_flux"]
 
-    return dict(A_s=reflected / S / caught, A_B=float(reflected @ dlam / system["S_bol"] / caught), starlight_caught=float(caught))
+    return dict(A_s=reflected / S / caught, A_B=float(reflected @ dlam / system.S_bol / caught), starlight_caught=float(caught))
 
 
 def calculate_albedos(disk, F_reflected, A_g_glint, system, dlam):
@@ -90,7 +110,7 @@ def calculate_albedos(disk, F_reflected, A_g_glint, system, dlam):
     A_obs, each per wavelength, and Bond A_B
     """
 
-    S = np.where(system["S"] > 0, system["S"], np.nan)
+    S = np.where(system.S > 0, system.S, np.nan)
     I_zero_phase = np.array([point["I_reflected_zero_phase"] for point in disk.points])
 
     return dict(A_g=2 * np.pi * (disk.mu_weight * disk.mu) @ I_zero_phase / S + A_g_glint,
@@ -98,7 +118,7 @@ def calculate_albedos(disk, F_reflected, A_g_glint, system, dlam):
 
 
 # ---------------------------------------------------------------- what a run returns of each solution of the disk
-def summarize_disk(disk, system, dlam, return_albedos=False):
+def summarize_disk(disk, system, dlam, *, return_albedos=False):
     """
     returns what describes a disk solution (disk.DiskSolution), as a dict: its lighting, nodes, points, melt and energy
     balance, and with return_albedos A_s, A_B and starlight_caught
@@ -123,17 +143,17 @@ def summarize_eclipse(params, response, disk, system, F_star, alpha):
     lam, dlam = response.lam, response.dlam
 
     # sum over the disk
-    F_thermal, F_reflected, A_g_glint = calculate_planet_flux(disk.mu, disk.mu_weight, disk.points, disk.melt, alpha, system["S"])
+    F_thermal, F_reflected, A_g_glint = calculate_planet_flux(disk.mu, disk.mu_weight, disk.points, disk.melt, alpha, system.S)
     F_planet = F_thermal + F_reflected
-    depth, depth_thermal, depth_reflected = [calculate_eclipse_depth(F, F_star, system["radius_ratio_squared"])
+    depth, depth_thermal, depth_reflected = [calculate_eclipse_depth(F, F_star, system.radius_ratio_squared)
                                              for F in (F_planet, F_thermal, F_reflected)]
 
     summary = summarize_disk(disk, system, dlam)
     summary.update(depth=depth, depth_thermal=depth_thermal, depth_reflected=depth_reflected, Fp=F_planet, Fp_thermal=F_thermal,
                    Fp_reflected=F_reflected, Tb=planck.calculate_brightness_temperature(lam, F_planet / np.pi),
                    Tb_thermal=planck.calculate_brightness_temperature(lam, F_thermal / np.pi),
-                   beaming_thermal=np.sum(F_thermal * dlam) / (2.0 / 3.0 * system["S_bol"] + system["F_int"]),
-                   beaming=np.sum(F_planet * dlam) / (2.0 / 3.0 * system["S_bol"] + system["F_int"]), contributions=None)
+                   beaming_thermal=np.sum(F_thermal * dlam) / (2.0 / 3.0 * system.S_bol + system.F_int),
+                   beaming=np.sum(F_planet * dlam) / (2.0 / 3.0 * system.S_bol + system.F_int), contributions=None)
     if params["return_contributions"]:
         summary["contributions"] = contribution.calculate_disk_contributions(disk.mu, disk.mu_weight, disk.points, response.z_int,
                                                                              F_thermal)
