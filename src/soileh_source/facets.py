@@ -120,16 +120,19 @@ class FacetGrid:
         # the rest goes to other facets
         self.exchange_fraction = np.clip(1.0 - self.sky_fraction, 0.0, 1.0)
 
-    def build_columns(self, mu0, rerad=True):
+    def build_columns(self, mu0, rerad=True, keep_shaded=None):
         """
         builds the columns of one disk point with stellar zenith cosine mu0, as a dict of arrays over the columns:
-        one lit column per star-facing bin and, with rerad, the shadowed area of each tilt bin (cos_incidence = 0,
-        azimuth_bin = -1, level = -1); mu0 <= 0 is the night side, all of it shadowed
+        one lit column per star-facing bin and the shadowed area of each tilt bin (cos_incidence = 0, azimuth_bin = -1,
+        level = -1); mu0 <= 0 is the night side, all of it shadowed
+        rerad: the facets exchange light; keep_shaded: the shadowed area gets its columns, by default with rerad only,
+        since without exchange nothing heats it but the interior
         level_edges: Smith's lit share of the star-facing area, as the edges [0, G] of the one level of lit columns
         """
 
+        keep_shaded = rerad if keep_shaded is None else keep_shaded
         if self.disk_sources is not None:
-            return self.build_soft_columns(mu0, rerad)
+            return self.build_soft_columns(mu0, rerad, keep_shaded)
 
         # incidence cosine and true area of every bin
         sin_zenith = np.sqrt(1 - mu0**2)
@@ -148,7 +151,7 @@ class FacetGrid:
                        smith_G=smith_G, level=np.zeros(tilt_bin.size, dtype=int), level_edges=np.array([0.0, smith_G]))
 
         # shadowed columns, which the observer doesn't see at zero phase
-        if rerad:
+        if keep_shaded:
             shadowed_area = self.tilt_area - (bin_area * facing).sum(axis=1) * smith_G
             shadowed = shadowed_area > MIN_SHADOWED_SHARE * self.tilt_area
             zeros = np.zeros(np.count_nonzero(shadowed))
@@ -161,7 +164,7 @@ class FacetGrid:
 
         return self.add_exchange_fractions(columns, mu0, facing[None], rerad)
 
-    def build_soft_columns(self, mu0, rerad=True):
+    def build_soft_columns(self, mu0, rerad=True, keep_shaded=True):
         """
         builds the columns of one disk point under the stellar disk, whose center stands at zenith cosine mu0 (down to
         -sin(theta_star), the twilight): as build_columns, but each source of the disk casts its own shadows
@@ -221,7 +224,7 @@ class FacetGrid:
                        beam_weights=beam_weights.reshape(level.size, 2 * source_mu.size))
 
         # shadowed columns
-        if rerad:
+        if keep_shaded:
             n_tilts = self.theta.size
             shadowed_area = self.tilt_area - np.bincount(tilt_bin, weights=area, minlength=n_tilts)
             shadowed = shadowed_area > MIN_SHADOWED_SHARE * self.tilt_area

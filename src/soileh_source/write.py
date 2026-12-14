@@ -1,8 +1,20 @@
 """ prints the summary of a run and writes its output files (formats: README.md, "Outputs") """
 
+import datetime
+import hashlib
+import json
+import os
+import subprocess
+
 import numpy as np
 
+from soileh_source import column
+from soileh_source import disk
+from soileh_source import disk_point
 from soileh_source import facets
+from soileh_source import observer
+from soileh_source import phase_curve
+from soileh_source import stellar_disk
 
 # arrays of each disk point in {prefix}_columns.npz: name in the file, name in the code
 SAVED_COLUMN_ARRAYS = dict(T="T", c="cos_incidence", area="area", v="exchange_fraction", weight="visible_weight", it="tilt_bin")
@@ -46,20 +58,27 @@ def make_backscatter_header(params, out):
             f"<p (1 + B_S0 B_S)> = {np.min(single_scattering):.5f}-{np.max(single_scattering):.5f}")
 
 
-def make_header(params, out):
-    """ makes the header line with the parameters of the run """
+def make_header(params, out, solution):
+    """
+    makes the header line with the parameters of the run and what belongs to one solution of the disk: its lighting,
+    its melt and, for the eclipse spectrum, its beaming; solution: out["eclipse"] or out["phase_curve"]
+    """
 
     header = (f"optics = {params['optics_file']}; star = {params['stellar_file']}; "
               f"Rstar = {params['Rstar']} R_sun, Rp = {params['Rp']} R_earth, "
               f"a = {params['a']} AU, k_cond = {params['k_cond']} W/m/K, T_int = {params['T_int']} K, "
               f"rms = {params['rms']} deg one-directional (total {facets.convert_rms_to_total(params['rms']):.2f} deg), "
               f"rerad = {params['rerad']}, "
-              f"n_mu = {params['n_mu']}, n_theta = {params['n_theta']}, n_phi = {params['n_phi']}; "
-              f"beaming = {out['beaming']:.5f}, area ratio = {out['facet_grid'].area_ratio:.5f}")
+              f"n_mu = {params['n_mu']}, n_theta = {params['n_theta']}, n_phi = {params['n_phi']}; ")
+    if "beaming" in solution:
+        header += f"beaming = {solution['beaming']:.5f}, "
+    header += (f"area ratio = {solution['facet_grid'].area_ratio:.5f}; lit_sky_fractions = {solution['lit_sky_fractions']}, "
+               f"soft_shadows = {solution['soft_shadows']}; {out['response'].n_layers} layers to "
+               f"{out['response'].z_int[-1] * 1e6:.4g} um")
     if out["response"].exact_angles:
         header += "; column radiation exact in angle (exact_angles = True)"
-    if out["melt"] is not None:
-        header += "; " + make_melt_summary(out["melt"])
+    if solution["melt"] is not None:
+        header += "; " + make_melt_summary(solution["melt"])
     if out["backscatter"] is not None:
         header += make_backscatter_header(params, out)
 
@@ -118,7 +137,9 @@ def print_summary(params, out):
         print(f"[melt] {make_melt_summary(out['melt'])}")
     if out["phase_curve"] is not None:
         print_phase_curve(out)
-    print(f"[disk] rms = {params['rms']:g}, rerad = {params['rerad']}: F_p / (2/3 S + F_int) = {out['beaming']:.4f}, "
+    beaming = "no eclipse spectrum" if out["eclipse"] is None else f"F_p / (2/3 S + F_int) = {out['beaming']:.4f}"
+    print(f"[disk] rms = {params['rms']:g}, rerad = {params['rerad']}, lit_sky_fractions = {out['lit_sky_fractions']}, "
+          f"soft_shadows = {out['soft_shadows']}: {beaming}, "
           f"energy out/in = {out['energy_ratio'].min():.6f}-{out['energy_ratio'].max():.6f}, "
           f"area ratio = {out['facet_grid'].area_ratio:.3f}")
 
@@ -185,21 +206,158 @@ def write_contributions(prefix, out):
     contributions = out["contributions"]
     np.savez_compressed(prefix + "_contributions.npz", lam=out["lam"], z_int_um=contributions["z_int"] * 1e6,
                         fractions=contributions["fractions"], heating=contributions["heating"], emission=contributions["emission"],
-                        emission_other=contributions["emission_other"], heating_depth_um=contributions["heating_depth"] * 1e6,
+                        emission_other=contributions["emission_other"], emission_pool=contributions["emission_pool"],
+                        emission_melt=contributions["emission_melt"], emission_closure=contributions["emission_closure"],
+                        emission_fraction=contributions["emission_fraction"], heating_fraction=contributions["heating_fraction"],
+                        heating_depth_um=contributions["heating_depth"] * 1e6,
                         emission_depth_um=contributions["emission_depth"] * 1e6)
 
 
+# ---------------------------------------------------------------- what a run was, for whoever reads its files later
+def hash_file(path):
+    """ returns the SHA-256 of a file's bytes as hex, None if it can't be read """
+
+    try:
+        with open(path, "rb") as file:
+            return hashlib.sha256(file.read()).hexdigest()
+    except (OSError, TypeError):
+        return None
+
+
+def read_file_header(path, n_lines=6):
+    """ returns the comment lines at the top of a text table, which say how it was made; [] if it can't be read """
+
+    try:
+        with open(path, errors="replace") as file:
+            lines = [line.rstrip("\n") for _, line in zip(range(n_lines), file)]
+    except (OSError, TypeError):
+        return []
+
+    return [line for line in lines if line.startswith("#")]
+
+
+def find_model_commit():
+    """ returns the git commit of the model's source and whether its files differ from it; None each outside a repository """
+
+    folder = os.path.dirname(os.path.abspath(__file__))
+    try:
+        commit = subprocess.run(["git", "-C", folder, "rev-parse", "HEAD"], capture_output=True, text=True, timeout=10, check=True)
+        status = subprocess.run(["git", "-C", folder, "status", "--porcelain", "--", ".", "../soileh.py"], capture_output=True,
+                                text=True, timeout=10, check=True)
+    except (OSError, subprocess.SubprocessError):
+        return None, None
+
+    return commit.stdout.strip(), bool(status.stdout.strip())
+
+
+def describe_convergence(points):
+    """ returns how far the solves of some disk points got, as a dict: pool iteration, Newton residual and temperatures """
+
+    if not points:
+        return None
+    n_iterations = max(point["n_pool_iterations"] for point in points)
+    pool_change = max(point["pool_change"] for point in points)
+    newton_residual = max(point["newton_residual"] for point in points)
+    T_min, T_max = min(point["T"].min() for point in points), max(point["T"].max() for point in points)
+
+    return dict(pool_iterations_max=n_iterations, pool_change_max=pool_change, pool_tolerance=disk_point.POOL_TOLERANCE,
+                pool_converged=bool(pool_change < disk_point.POOL_TOLERANCE),
+                newton_residual_max=newton_residual, newton_tolerance=column.NEWTON_TOLERANCE,
+                newton_converged=bool(newton_residual < column.NEWTON_TOLERANCE),
+                T_min_K=T_min, T_max_K=T_max, T_table_K=[column.T_TABLE_MIN, column.T_TABLE_MAX],
+                T_within_table=bool(T_min >= column.T_TABLE_MIN and T_max <= column.T_TABLE_MAX))
+
+
+def describe_solution(solution):
+    """ returns what the metadata keeps of one solution of the disk, out["eclipse"] or out["phase_curve"], as a dict """
+
+    energy_ratio = solution["energy_ratio"]
+    melt = solution["melt"]
+
+    return dict(lighting=solution["lighting"], n_disk_points=len(solution["disk_points"]),
+                n_twilight_rings=len(solution["twilight_points"]), starlight_caught=solution.get("starlight_caught"),
+                A_B=solution.get("A_B"), energy_ratio=[np.nanmin(energy_ratio), np.nanmax(energy_ratio)],
+                area_ratio=solution["facet_grid"].area_ratio,
+                melt=None if melt is None else dict(summary=make_melt_summary(melt), mu_edge=melt["mu_edge"],
+                                                    f_replaced=melt["f_replaced"], f_liquid=melt["f_liquid"]),
+                convergence=describe_convergence(solution["disk_points"] + solution["twilight_points"]))
+
+
+def make_metadata(params, out):
+    """ returns what a run was, as a dict that json can write: parameters, inputs, grids, and each solution of the disk """
+
+    response = out["response"]
+    commit, modified = find_model_commit()
+    metadata = dict(
+        model=dict(name="soileh", commit=commit, modified_since_commit=modified),
+        written=datetime.datetime.now().isoformat(timespec="seconds"),
+        parameters=dict(params),
+        inputs=dict(optics=dict(file=params["optics_file"], sha256=hash_file(params["optics_file"]),
+                                header=read_file_header(params["optics_file"])),
+                    star=dict(file=params["stellar_file"], sha256=hash_file(params["stellar_file"]),
+                              header=read_file_header(params["stellar_file"]))),
+        rms=dict(one_directional_deg=params["rms"], total_deg=facets.convert_rms_to_total(params["rms"]),
+                 convention="rms is the one-directional RMS slope; labels made before 2026-11-22 gave the total slope"),
+        column=dict(exact_angles=response.exact_angles, n_layers=response.n_layers, n_layers_needed=response.n_layers_needed,
+                    z_max_mult=response.z_max_mult, top_layer_um=response.dz[0] * 1e6, bottom_depth_um=response.z_int[-1] * 1e6,
+                    beam_leak=response.beam_leak, k_cond=response.k_cond),
+        quadrature=dict(n_lam=response.lam.size, n_mu=params["n_mu"], n_theta=params["n_theta"], n_phi=params["n_phi"],
+                        exit_nodes=(observer.EXIT_PANEL_EDGES.size - 1) * observer.N_EXIT_NODES,
+                        ring_nodes=phase_curve.N_RING_NODES, disk_radii=stellar_disk.N_DISK_RADII,
+                        disk_angles=stellar_disk.N_DISK_ANGLES, shadow_levels=facets.N_SHADOW_LEVELS,
+                        twilight_rings=disk.N_TWILIGHT_RINGS),
+        star_radius_deg=np.degrees(out["theta_star"]), eclipse=None, phase_curve=None)
+
+    # the eclipse spectrum: each lit facet seen along its own incidence, or from the center of a stellar disk
+    if out["eclipse"] is not None:
+        view = "from the center of the stellar disk" if out["eclipse"]["soft_shadows"] else "each lit facet along its incidence (zero phase)"
+        metadata["eclipse"] = dict(describe_solution(out["eclipse"]), beaming=out["eclipse"]["beaming"],
+                                   observer=dict(thermal=view, reflected_phase_angle_deg=np.degrees(out["alpha"])))
+
+    # the phase curve: observers at the phase angles, geometry in full
+    if out["phase_curve"] is not None:
+        curve = out["phase_curve"]
+        metadata["phase_curve"] = dict(describe_solution(curve), phase_angles_deg=curve["phase_angle"],
+                                       night_side="heated by T_int" if curve["night_side"] else "dark",
+                                       glint_at_deg=curve["phase_angle"][curve["glint"]],
+                                       same_disk_as_eclipse=bool(out["eclipse"] is not None
+                                                                 and curve["disk_points"] is out["eclipse"]["disk_points"]))
+
+    return metadata
+
+
+def convert_for_json(value):
+    """ converts what json can't write: arrays to lists, NumPy numbers to Python's, anything else to its text """
+
+    if isinstance(value, np.ndarray):
+        return value.tolist()
+    if isinstance(value, np.generic):
+        return value.item()
+
+    return str(value)
+
+
+def write_metadata(prefix, params, out):
+    """ writes {prefix}_metadata.json: what the run was (read.read_metadata reads it back) """
+
+    with open(prefix + "_metadata.json", "w") as file:
+        json.dump(make_metadata(params, out), file, indent=1, default=convert_for_json)
+
+
 def write_outputs(params, out):
-    """ writes all output files of a run """
+    """ writes all output files of a run; the spectrum, the albedos and the contributions only with an eclipse spectrum """
 
-    prefix, header = params["out_prefix"], make_header(params, out)
+    prefix = params["out_prefix"]
 
-    write_spectrum(prefix, header, out)
-    if params["return_albedos"]:
-        write_albedos(prefix, header, out)
+    if out["eclipse"] is not None:
+        header = make_header(params, out, out["eclipse"])
+        write_spectrum(prefix, header, out)
+        if params["return_albedos"]:
+            write_albedos(prefix, header, out)
+        if out["contributions"] is not None:
+            write_contributions(prefix, out)
     write_temperature_profiles(prefix, out)
     write_columns(prefix, out)
-    if out["contributions"] is not None:
-        write_contributions(prefix, out)
     if out["phase_curve"] is not None:
-        write_phase_curve(prefix, header, out)
+        write_phase_curve(prefix, make_header(params, out, out["phase_curve"]), out)
+    write_metadata(prefix, params, out)

@@ -176,6 +176,25 @@ def make_stellar_disk_nodes(alpha, theta_star, ld_u=0.0):
     return g, solid_angle / solid_angle.sum(), solid_angle.sum()
 
 
+# ---------------------------------------------------------------- single scattering of the beam
+def pick_single_scattering(omega, tau_bottom, backscatter, cos_incidence):
+    """
+    returns what the exact single scattering out of the beam takes: the albedo (l) and the optical depth of the column
+    (l) behind the scaled ones, and N_S (l, n), by which a surge that conserves energy divides it (1.0 if there is none)
+    omega, tau_bottom: of the column (l); backscatter: from build_backscatter, None is isotropic scattering
+    """
+
+    if backscatter is None:
+        return omega, tau_bottom, 1.0
+
+    normalization = 1.0
+    if backscatter["surge_gain_table"] is not None:
+        M = np.interp(cos_incidence, *backscatter["surge_gain_table"])
+        normalization = 1.0 + np.reshape(backscatter["B_S0"], (-1, 1)) * M[None, :]
+
+    return backscatter["omega"], tau_bottom * backscatter["tau_scale"], normalization
+
+
 # ---------------------------------------------------------------- setup for a run
 def is_backscatter_on(params):
     """ tells whether any correction to the isotropic reflected light is on """

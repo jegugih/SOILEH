@@ -15,7 +15,7 @@ import numpy as np
 
 from soileh_source import phys_const as pc
 from soileh_source import planck
-from soileh_source.scattering import MAX_OMEGA
+from soileh_source.scattering import MAX_OMEGA, pick_single_scattering
 
 # heating table
 T_TABLE_MIN, T_TABLE_MAX = 15.0, 4000.0         # temperatures covered, in K
@@ -23,11 +23,16 @@ T_TABLE_MIN, T_TABLE_MAX = 15.0, 4000.0         # temperatures covered, in K
 # depth grid
 N_BISECTIONS = 200                              # steps of the bisection for the growth factor of the layers
 LOG_GROWTH_MIN, LOG_GROWTH_MAX = -30.0, np.log(2.0)    # its bracket, in log(growth - 1)
+DEPTH_TOLERANCE = 1e-6                          # largest relative difference between the depth built and the depth asked for
 
 # depth of the column
 DEPTH_MARGIN = 5.0                              # depth in diffusion lengths delta* / (2 sqrt(1 - omega*)) that diffuse light needs
 AUTO_Z_MAX_MULT_MIN = 20.0                      # least depth, in the largest delta*, that z_max_mult = None picks
 MIN_ONE_MINUS_OMEGA = 1e-6
+MAX_BEAM_LEAK = 1e-3                            # largest share of a vertical beam through the bottom that passes without a warning
+
+# exact angles: memory of each array (l, interface, interface) that holds one block of wavelengths while the response is built
+EXACT_BLOCK_BYTES = 2.0e8
 
 # number of layers that n_layers = None picks: the layers may thicken by at most this times sqrt(1 - omega*) per layer, which
 # keeps the absorptivity of a deep column with exact angles within about 1%
@@ -44,6 +49,10 @@ class ConvergenceWarning(UserWarning):
     """ warns of a solution that didn't converge or left the tabulated range; an error with the parameter strict """
 
 
+class DepthWarning(UserWarning):
+    """ warns of a depth grid that is too shallow or too coarse for the optics """
+
+
 def calculate_z_max_mult(omega_star, delta_star):
     """
     returns the column depth, in units of the largest delta*, that is thick to diffuse light at every wavelength:
@@ -55,21 +64,48 @@ def calculate_z_max_mult(omega_star, delta_star):
     return float(max(AUTO_Z_MAX_MULT_MIN, DEPTH_MARGIN * diffusion_length.max() / delta_star.max()))
 
 
-def calculate_n_layers(omega_star, delta_star, dz_top_frac, z_max_mult):
+def calculate_n_layers_needed(omega_star, delta_star, dz_top_frac, z_max_mult):
     """
-    returns the number of layers, N_LAYERS_MIN to N_LAYERS_MAX, whose growth factor r satisfies
-    r - 1 <= MAX_GROWTH_PER_ROOT sqrt(1 - max omega*): bright optics need finer layers at depth
+    returns the number of layers whose growth factor r satisfies r - 1 <= MAX_GROWTH_PER_ROOT sqrt(1 - max omega*):
+    bright optics need finer layers at depth
     """
 
     max_growth = MAX_GROWTH_PER_ROOT * np.sqrt(max(1 - np.max(omega_star), MIN_ONE_MINUS_OMEGA))
     depth_over_top = z_max_mult * np.max(delta_star) / (dz_top_frac * np.min(delta_star))
-    n_layers = int(np.ceil(np.log1p(depth_over_top * max_growth) / np.log1p(max_growth)))
 
-    return int(np.clip(n_layers, N_LAYERS_MIN, N_LAYERS_MAX))
+    return int(np.ceil(np.log1p(depth_over_top * max_growth) / np.log1p(max_growth)))
+
+
+def calculate_n_layers(omega_star, delta_star, dz_top_frac, z_max_mult):
+    """
+    returns the number of layers that n_layers = None picks: the number needed, within N_LAYERS_MIN to N_LAYERS_MAX and
+    no more than layers of the top one's thickness would take
+    """
+
+    n_layers = np.clip(calculate_n_layers_needed(omega_star, delta_star, dz_top_frac, z_max_mult), N_LAYERS_MIN, N_LAYERS_MAX)
+    depth_over_top = z_max_mult * np.max(delta_star) / (dz_top_frac * np.min(delta_star))
+
+    return int(max(min(n_layers, np.floor(depth_over_top)), 1))
+
+
+def check_depth_grid(dz_top, z_max, n_layers):
+    """ raises an error if n_layers layers that thicken downward by a factor of 1 to 3 can't add up to z_max, both in m """
+
+    max_growth = 1.0 + np.exp(LOG_GROWTH_MAX)
+    shallowest = n_layers * dz_top
+    deepest = dz_top * np.expm1(n_layers * np.log(max_growth)) / (max_growth - 1)
+    if z_max < shallowest * (1 - DEPTH_TOLERANCE):
+        raise ValueError(f"{n_layers} layers no thinner than the top one reach {shallowest / z_max:.3g} times the depth asked "
+                         "for; lower n_layers or dz_top_frac, or raise z_max_mult (n_layers = None picks a number that fits)")
+    if z_max > deepest * (1 + DEPTH_TOLERANCE):
+        raise ValueError(f"{n_layers} layers that thicken by at most a factor of {max_growth:g} reach {deepest / z_max:.3g} "
+                         "of the depth asked for; raise n_layers or dz_top_frac, or lower z_max_mult")
 
 
 def calculate_layer_growth(dz_top, z_max, n_layers):
     """ returns r such that n_layers layers of thickness dz_top r^i add up to z_max, dz_top and z_max in m """
+
+    check_depth_grid(dz_top, z_max, n_layers)
 
     lower, upper = LOG_GROWTH_MIN, LOG_GROWTH_MAX
     for _ in range(N_BISECTIONS):
@@ -92,7 +128,8 @@ class RegolithResponse:
     def __init__(self, lam, dlam, omega_star, delta_star, k_cond, n_layers=80, dz_top_frac=0.05, z_max_mult=10.0, n_T=200,
                  exact_angles=False):
 
-        self.lam, self.dlam, self.n_layers = lam, dlam, n_layers         # [um], [um]
+        check_optics(lam, omega_star, delta_star)
+        self.lam, self.dlam, self.n_layers = lam, dlam, int(n_layers)    # [um], [um]
         self.exact_angles = bool(exact_angles)
 
         # what the response is built from, for check_response
@@ -122,6 +159,8 @@ class RegolithResponse:
         self.dz = dz_top * growth ** np.arange(self.n_layers)            # [m]
         self.z_int = np.concatenate([[0.0], np.cumsum(self.dz)])         # [m]
         self.z_lay = 0.5 * (self.z_int[1:] + self.z_int[:-1])            # [m]
+        if abs(self.z_int[-1] - z_max) > DEPTH_TOLERANCE * z_max:
+            raise ValueError(f"the depth grid reaches {self.z_int[-1] / z_max:.6g} times the depth asked for")
 
     def calculate_optical_depths(self, omega_star, delta_star):
         """ calculates the optical depths (l, i) and the albedo omega of the isotropic scatterers """
@@ -133,18 +172,32 @@ class RegolithResponse:
         self.tau_int = np.concatenate([np.zeros((self.lam.size, 1)), np.cumsum(self.delta_tau, 1)], 1)
 
     def check_depth(self):
-        """ warns if the column is too shallow for diffuse light, which the closed bottom then reflects back """
+        """
+        warns if the column is too shallow for diffuse light, which the closed bottom then reflects back, or for the
+        direct beam, or if its layers are too coarse; keeps the number of layers needed and the beam's leak
+        """
 
         needed = calculate_z_max_mult(self.omega, self.delta_star)
         if self.z_max_mult < needed and needed > AUTO_Z_MAX_MULT_MIN:
+            diffusion_length = self.delta_star / (2 * np.sqrt(np.clip(self.one_minus_omega, MIN_ONE_MINUS_OMEGA, None)))
             warnings.warn(f"column depth z_max_mult = {self.z_max_mult:g} is shallow for these optics: diffuse light needs "
-                          f"{needed:.0f}; z_max_mult = None picks that")
+                          f"{needed:.0f}; z_max_mult = None picks that (set by {self.lam[np.argmax(diffusion_length)]:.3g} um)",
+                          DepthWarning)
+
+        # share of a vertical beam that leaves through the bottom, where the column is thinnest
+        thinnest = np.argmin(self.tau_int[:, -1])
+        self.beam_leak = float(np.exp(-self.tau_int[thinnest, -1]))
+        if self.beam_leak > MAX_BEAM_LEAK:
+            warnings.warn(f"column depth z_max_mult = {self.z_max_mult:g} lets {self.beam_leak:.1e} of a vertical beam through "
+                          f"the bottom at {self.lam[thinnest]:.3g} um", DepthWarning)
 
         # with exact angles, layers that thicken too fast at depth misjudge the absorption of bright optics
-        needed = calculate_n_layers(self.omega, self.delta_star, self.dz_top_frac, self.z_max_mult)
-        if self.exact_angles and self.n_layers < needed:
-            warnings.warn(f"n_layers = {self.n_layers} is coarse for optics this bright at this depth: {needed} keep the "
-                          "absorptivity within about 1%; n_layers = None picks that")
+        self.n_layers_needed = calculate_n_layers_needed(self.omega, self.delta_star, self.dz_top_frac, self.z_max_mult)
+        if self.exact_angles and self.n_layers < self.n_layers_needed:
+            advice = ("n_layers = None picks that" if self.n_layers_needed <= N_LAYERS_MAX
+                      else f"more than the {N_LAYERS_MAX} that n_layers = None goes up to, so check the convergence with n_layers")
+            warnings.warn(f"n_layers = {self.n_layers} is coarse for optics this bright at this depth: {self.n_layers_needed} "
+                          f"keep the absorptivity within about 1%; {advice}", DepthWarning)
 
     def calculate_layer_coefficients(self):
         """ returns the exact two-stream reflection, transmission and emission of each layer (l, i) """
@@ -244,47 +297,63 @@ class RegolithResponse:
 
         from scipy.special import expn                                   # only here, so that soileh needs scipy only for this
 
-        tau, N = self.tau_int, self.n_layers
-        omega, dtau = self.omega[:, None], self.delta_tau
+        n_lam, N = self.lam.size, self.n_layers
         identity = np.eye(N)
-
-        # E3 of the optical distance between interfaces a and b, straight and by way of the mirror at the bottom, (l, a, b)
-        straight = expn(3, np.abs(tau[:, :, None] - tau[:, None, :]))
-        mirrored = expn(3, 2 * tau[:, -1:, None] - tau[:, :, None] - tau[:, None, :])
 
         def combine(E3):
             """ returns E3(i+1, j) - E3(i+1, j+1) - E3(i, j) + E3(i, j+1), (l, i, j) """
             return E3[:, 1:, :-1] - E3[:, 1:, 1:] - E3[:, :-1, :-1] + E3[:, :-1, 1:]
 
-        # mean intensity in each layer per unit source in each layer, and per unit diffuse flux E from above
-        Lambda = (combine(straight) - combine(mirrored)) / (2 * dtau[:, :, None]) + identity
-        top_weight = straight[:, 0, :-1] - straight[:, 0, 1:] + mirrored[:, 0, 1:] - mirrored[:, 0, :-1]      # (l, i)
-        bottom_weight = straight[:, N, 1:] - straight[:, N, :-1]
-        J_incident = top_weight / (2 * np.pi * dtau)
-        del straight, mirrored                                           # large; frees memory for the solve
+        # what the wavelengths fill, a block of them at a time so that the arrays in between stay small
+        absorption_per_B, self.scattering_per_B = np.empty((n_lam, N, N)), np.empty((n_lam, N, N))
+        self.heating_per_E, self.scattering_per_E = np.empty((n_lam, N)), np.empty((n_lam, N))
+        self.U_top_per_B, self.U_bottom_per_B = np.empty((n_lam, N)), np.empty((n_lam, N))
+        self.R_diffuse, self.U_bottom_per_E = np.empty(n_lam), np.empty(n_lam)
+        n_block = max(1, int(EXACT_BLOCK_BYTES / (8 * (N + 1)**2)))
 
-        # sources S = (1 - omega) B + omega J, for a unit B_j and for a unit E
-        matrix = identity - omega[:, :, None] * Lambda
-        S_per_B = np.linalg.solve(matrix, (1 - omega)[:, :, None] * identity)                           # (l, i, j)
-        S_per_E = np.linalg.solve(matrix, (omega * J_incident)[:, :, None])[:, :, 0]                    # (l, i)
-        J_per_B = Lambda @ S_per_B
-        J_per_E = J_incident + (Lambda @ S_per_E[:, :, None])[:, :, 0]
+        for first in range(0, n_lam, n_block):
+            block = slice(first, first + n_block)
+            tau, dtau, omega = self.tau_int[block], self.delta_tau[block], self.omega[block, None]
 
-        # heating 4 pi (1 - omega) dtau (J - B), integrated over each wavelength bin; also as one matrix (i, l j)
-        absorption = 4 * np.pi * (1 - omega) * dtau
-        absorption_per_B = absorption[:, :, None] * (J_per_B - identity) * self.dlam[:, None, None]
-        self.heating_matrix = absorption_per_B.transpose(1, 0, 2).reshape(N, self.lam.size * N).copy()
-        self.heating_per_E = absorption * J_per_E * self.dlam[:, None]
+            # E3 of the optical distance between interfaces a and b, straight and by way of the mirror at the bottom, (l, a, b)
+            straight = expn(3, np.abs(tau[:, :, None] - tau[:, None, :]))
+            mirrored = expn(3, 2 * tau[:, -1:, None] - tau[:, :, None] - tau[:, None, :])
 
-        # fluxes up out of the top and down onto the bottom: 2 pi sum of S times the E3 weights, and E's own share
-        self.U_top_per_B = 2 * np.pi * np.einsum("li,lij->lj", top_weight, S_per_B)
-        self.U_bottom_per_B = 2 * np.pi * np.einsum("li,lij->lj", bottom_weight, S_per_B)
-        self.R_diffuse = 2 * np.pi * np.sum(top_weight * S_per_E, axis=1) + 2 * expn(3, 2 * tau[:, -1])
-        self.U_bottom_per_E = 2 * np.pi * np.sum(bottom_weight * S_per_E, axis=1) + 2 * expn(3, tau[:, -1])
+            # mean intensity in each layer per unit source in each layer, and per unit diffuse flux E from above
+            Lambda = (combine(straight) - combine(mirrored)) / (2 * dtau[:, :, None]) + identity
+            top_weight = straight[:, 0, :-1] - straight[:, 0, 1:] + mirrored[:, 0, 1:] - mirrored[:, 0, :-1]      # (l, i)
+            bottom_weight = straight[:, N, 1:] - straight[:, N, :-1]
+            J_incident = top_weight / (2 * np.pi * dtau)
+            del straight, mirrored                                       # large; frees memory for the solve
 
-        # scattered source in each layer
-        self.scattering_per_B = S_per_B - (1 - omega)[:, :, None] * identity
-        self.scattering_per_E = S_per_E
+            # sources S = (1 - omega) B + omega J, for a unit B_j and for a unit E
+            matrix = identity - omega[:, :, None] * Lambda
+            S_per_B = np.linalg.solve(matrix, (1 - omega)[:, :, None] * identity)                       # (l, i, j)
+            S_per_E = np.linalg.solve(matrix, (omega * J_incident)[:, :, None])[:, :, 0]                # (l, i)
+            del matrix
+            J_per_B = Lambda @ S_per_B
+            J_per_E = J_incident + (Lambda @ S_per_E[:, :, None])[:, :, 0]
+            del Lambda
+
+            # heating 4 pi (1 - omega) dtau (J - B), integrated over each wavelength bin
+            absorption = 4 * np.pi * (1 - omega) * dtau
+            absorption_per_B[block] = absorption[:, :, None] * (J_per_B - identity) * self.dlam[block, None, None]
+            self.heating_per_E[block] = absorption * J_per_E * self.dlam[block, None]
+            del J_per_B
+
+            # fluxes up out of the top and down onto the bottom: 2 pi sum of S times the E3 weights, and E's own share
+            self.U_top_per_B[block] = 2 * np.pi * np.einsum("li,lij->lj", top_weight, S_per_B)
+            self.U_bottom_per_B[block] = 2 * np.pi * np.einsum("li,lij->lj", bottom_weight, S_per_B)
+            self.R_diffuse[block] = 2 * np.pi * np.sum(top_weight * S_per_E, axis=1) + 2 * expn(3, 2 * tau[:, -1])
+            self.U_bottom_per_E[block] = 2 * np.pi * np.sum(bottom_weight * S_per_E, axis=1) + 2 * expn(3, tau[:, -1])
+
+            # scattered source in each layer
+            self.scattering_per_B[block] = S_per_B - (1 - omega)[:, :, None] * identity
+            self.scattering_per_E[block] = S_per_E
+            del S_per_B
+
+        # the heating also as one matrix (i, l j), for the sum over l and j
+        self.heating_matrix = absorption_per_B.transpose(1, 0, 2).reshape(N, n_lam * N).copy()
 
         return absorption_per_B
 
@@ -324,21 +393,45 @@ class RegolithResponse:
         """
 
         # direct flux at the interfaces, and what each layer removes from it
-        if beam_weights is None:
-            F_beam = cos_incidence * S[:, None, None] * np.exp(-self.tau_int[:, :, None] / cos_incidence)
-        else:
-            F_beam = np.zeros((self.lam.size, self.n_layers + 1, cos_incidence.shape[0]))
-            for cosine, weight in zip(cos_incidence.T, beam_weights.T):
-                F_beam += weight * cosine * S[:, None, None] * np.exp(-self.tau_int[:, :, None] / cosine)
+        F_beam = self.calculate_beam_flux(cos_incidence, S, beam_weights)
         removed = F_beam[:, :-1] - F_beam[:, 1:]
 
-        B_eq = (self.omega / (4 * np.pi * self.one_minus_omega))[:, None, None] * removed / self.delta_tau[:, :, None]
+        B_eq = self.calculate_beam_source(cos_incidence, S, beam_weights, removed)
         heating = (self.heating_matrix @ B_eq.reshape(self.lam.size * self.n_layers, cos_incidence.shape[0])
                    + np.sum(removed * self.dlam[:, None, None], 0))
         U_top = self.calculate_thermal_flux(B_eq)
         bottom_leak = np.sum(F_beam[:, -1, :] * self.dlam[:, None], 0)
 
         return B_eq, heating, U_top, bottom_leak
+
+    def calculate_beam_flux(self, cos_incidence, S, beam_weights=None):
+        """ returns the direct flux of the beam S at the interfaces of lit columns (l, i + 1, n); arguments as calculate_beam_response """
+
+        if beam_weights is None:
+            return cos_incidence * S[:, None, None] * np.exp(-self.tau_int[:, :, None] / cos_incidence)
+
+        # several beams per column: add them one at a time, in one buffer
+        F_beam = np.zeros((self.lam.size, self.n_layers + 1, cos_incidence.shape[0]))
+        minus_tau = -self.tau_int[:, :, None]
+        for cosine, weight in zip(cos_incidence.T, beam_weights.T):
+            if weight.any():
+                attenuated = np.exp(minus_tau / cosine)
+                attenuated *= weight * cosine * S[:, None, None]
+                F_beam += attenuated
+
+        return F_beam
+
+    def calculate_beam_source(self, cos_incidence, S, beam_weights=None, removed=None):
+        """
+        returns the equivalent source B_eq (l, j, n) of the direct beam in lit columns, as calculate_beam_response
+        removed: what each layer removes from the beam (l, j, n), if at hand
+        """
+
+        if removed is None:
+            F_beam = self.calculate_beam_flux(cos_incidence, S, beam_weights)
+            removed = F_beam[:, :-1] - F_beam[:, 1:]
+
+        return (self.omega / (4 * np.pi * self.one_minus_omega))[:, None, None] * removed / self.delta_tau[:, :, None]
 
     def calculate_thermal_flux(self, B):
         """ returns the upward flux at the top (l, n) of columns with sources B (l, j, n) """
@@ -370,13 +463,15 @@ class RegolithResponse:
 
         return heating.sum(axis=0).T, derivative
 
-    def solve_temperature(self, heating, T_guess):
+    def solve_temperature(self, heating, T_guess, return_residual=False):
         """
         solves radiative heating(T) + heating + K_cond T = 0 for every column at once with Newton's method
         heating: from the starlight, other facets and the interior [W m^-2], (i, n); T_guess [K], (i, n)
+        return_residual: also returns the largest residual left, relative to the column's total heating
         """
 
         T_lay, total_heating = T_guess.copy(), heating.sum(axis=0)
+        n_broken, max_residual = np.count_nonzero(~np.isfinite(total_heating)), 0.0
 
         # an unheated column has no equilibrium above the table's floor, so it keeps its guess
         active = np.flatnonzero(total_heating > 0)
@@ -386,7 +481,12 @@ class RegolithResponse:
             # drop the columns that have converged
             radiative, derivative = self.interpolate_heating(T_lay[:, active])
             residual = radiative + heating[:, active] + self.K_cond @ T_lay[:, active]
-            unconverged = np.max(np.abs(residual), axis=0) >= NEWTON_TOLERANCE * total_heating[active]
+            largest = np.max(np.abs(residual), axis=0)
+            broken = ~np.isfinite(largest)
+            unconverged = ~(largest < NEWTON_TOLERANCE * total_heating[active]) & ~broken
+            n_broken += np.count_nonzero(broken)
+            if not broken.all():
+                max_residual = float(np.max(largest[~broken] / total_heating[active][~broken]))
             if not unconverged.any():
                 break
             active, residual = active[unconverged], residual[:, unconverged]
@@ -401,11 +501,16 @@ class RegolithResponse:
             warnings.warn(f"Newton not converged in {active.size} column(s) (max|res|/F = "
                           f"{np.max(np.abs(residual) / total_heating[active]):.2e})", ConvergenceWarning)
 
+        # a residual that is not a number passes no test, so its columns are given up and reported
+        if n_broken:
+            warnings.warn(f"Newton left {n_broken} column(s) with a residual that is not finite", ConvergenceWarning)
+            max_residual = np.inf
+
         if T_lay.size and (T_lay.min() < self.T_table[0] or T_lay.max() > self.T_table[-1]):
             warnings.warn(f"T = {T_lay.min():.1f}-{T_lay.max():.1f} K is outside the tabulated "
                           f"{self.T_table[0]:.0f}-{self.T_table[-1]:.0f} K", ConvergenceWarning)
 
-        return T_lay
+        return (T_lay, max_residual) if return_residual else T_lay
 
     # ------------------------------------------------------------ what the observer sees
     def calculate_emergent_intensity(self, cos_incidence, S, B, B_eq, E_thermal, E_stellar, backscatter=None):
@@ -444,12 +549,9 @@ class RegolithResponse:
                   + self.U_bottom_per_E[:, None] * E_stellar * bottom_weight)
 
         # single scattering with the phase function and the surge, which N_S = 1 + B_S0 M keeps from adding energy
-        boost = np.reshape(backscatter["single_scattering"], (-1, 1))
-        if backscatter["surge_gain_table"] is not None:
-            M = np.interp(cos_incidence, *backscatter["surge_gain_table"])
-            boost = boost / (1.0 + np.reshape(backscatter["B_S0"], (-1, 1)) * M[None, :])
-        tau_true = tau_bottom * backscatter["tau_scale"][:, None]
-        I_single = backscatter["omega"][:, None] * boost * S[:, None] / (8 * np.pi) * (-np.expm1(-2 * tau_true / cos_incidence))
+        omega_true, tau_true, normalization = pick_single_scattering(self.omega, self.tau_int[:, -1], backscatter, cos_incidence)
+        boost = np.reshape(backscatter["single_scattering"], (-1, 1)) / normalization
+        I_single = omega_true[:, None] * boost * S[:, None] / (8 * np.pi) * (-np.expm1(-2 * tau_true[:, None] / cos_incidence))
 
         return I_thermal, I_multiple * backscatter["multiple_scattering"][:, None] + I_pool + I_single
 
@@ -494,12 +596,21 @@ def pick_depth_grid(params, omega_star, delta_star):
     return z_max_mult, n_layers
 
 
-def check_response(response, params, lam, omega_star, delta_star):
+def check_optics(lam, omega_star, delta_star):
+    """ raises an error if the wavelengths [um] don't rise or the optics are not finite, with delta* [um] positive """
+
+    if not (np.all(np.isfinite(lam)) and np.all(np.diff(lam) > 0) and lam[0] > 0):
+        raise ValueError("the wavelengths must be positive and rising")
+    if not (np.all(np.isfinite(omega_star)) and np.all(np.isfinite(delta_star)) and np.all(np.asarray(delta_star) > 0)):
+        raise ValueError("omega* must be finite, and delta* finite and positive, at every wavelength")
+
+
+def check_response(response, params, lam, dlam, omega_star, delta_star):
     """ raises an error if a prebuilt response was built from other grids, optics or column parameters than this run's """
 
     omega = np.clip(omega_star, 0.0, MAX_OMEGA)
     z_max_mult, n_layers = pick_depth_grid(params, omega_star, delta_star)
-    same = dict(wavelengths=np.array_equal(response.lam, lam), optics_file=(np.array_equal(response.omega, omega)
+    same = dict(wavelengths=np.array_equal(response.lam, lam) and np.array_equal(response.dlam, dlam), optics_file=(np.array_equal(response.omega, omega)
                                                                               and np.array_equal(response.delta_star, delta_star)),
                 k_cond=response.k_cond == params["k_cond"], n_layers=response.n_layers == n_layers,
                 dz_top_frac=response.dz_top_frac == params["dz_top_frac"], z_max_mult=response.z_max_mult == z_max_mult,

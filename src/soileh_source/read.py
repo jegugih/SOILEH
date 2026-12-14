@@ -1,5 +1,6 @@
 """ reads the input files onto the wavelength grid """
 
+import json
 import warnings
 
 import numpy as np
@@ -25,6 +26,13 @@ def read_stellar_flux(path, lam_edges, flux_scale=1.0):
     flux_at_edges = np.interp(lam_edges, lam_file, cumulative_flux, left=0.0, right=cumulative_flux[-1])
 
     return np.diff(flux_at_edges) / np.diff(lam_edges)
+
+
+def read_metadata(path):
+    """ reads {prefix}_metadata.json, what a run was, as a dict; its "parameters" are the run's params """
+
+    with open(path) as file:
+        return json.load(file)
 
 
 def read_regolith_optics(path, lam):

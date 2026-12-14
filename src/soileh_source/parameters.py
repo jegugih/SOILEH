@@ -1,4 +1,6 @@
-""" default parameters of a soileh run, and the check of their names """
+""" default parameters of a soileh run, the check of their names and values, and the choice of lighting """
+
+from typing import NamedTuple
 
 PARAMS = dict(                # units and meaning: README.md
     stellar_file=None,        # col 1 wavelength [um], col 2 F_lambda at the stellar surface
@@ -47,17 +49,35 @@ PARAMS = dict(                # units and meaning: README.md
 
     strict=False,             # True: a solve that doesn't converge, or leaves the tabulated temperatures, is an error, not a warning
 
+    return_eclipse=True,      # False: the phase curve only, without the eclipse spectrum and its solve of the disk
     return_albedos=True,      # also return A_g (zero phase), A_s(lambda), A_B and A_obs; writes {prefix}_albedo.txt
     return_contributions=False,  # also return where starlight is absorbed and thermal light is emitted, by layer; writes {prefix}_contributions.npz
     out_prefix=None,          # path prefix for the output files; None = no files
 )
 
+# what each number must satisfy, as (lowest, lowest allowed itself, highest, highest allowed itself); None: no bound
+BOUNDS = dict(Rstar=(0, False, None, False), Rp=(0, False, None, False), a=(0, False, None, False),
+              k_cond=(0, True, None, False), T_int=(0, True, None, False), rms=(0, True, 90, False),
+              stellar_flux_scale=(0, False, None, False), lam_min=(0, False, None, False), lam_max=(0, False, None, False),
+              n_lam=(1, True, None, False), dz_top_frac=(0, False, None, False), n_mu=(1, True, None, False),
+              n_theta=(1, True, None, False), n_phi=(1, True, None, False), porosity=(0, False, 1, True),
+              melt_n=(1, True, None, False), ld_u=(0, True, 1, True))
+OPTIONAL_BOUNDS = dict(z_max_mult=(0, False, None, False), n_layers=(1, True, None, False), n_threads=(1, True, None, False),
+                       melt_T=(0, False, None, False))
+
+
+class Lighting(NamedTuple):
+    """ how light reaches and leaves the facets in one solution of the disk """
+
+    lit_sky_fractions: bool
+    soft_shadows: bool
+
 
 def pick_light_options(params):
     """
-    returns (lit_sky_fractions, soft_shadows) as booleans for the eclipse spectrum and for the phase curve: "auto" turns
-    each on for the phase curve only, where it brings the curve closer to ray-traced terrain and adds the twilight zone,
-    and leaves the eclipse spectrum, seen at zero phase, with the choices that match ray tracing best there
+    returns the Lighting of the eclipse spectrum and of the phase curve: "auto" turns each option on for the phase curve
+    only, where it brings the curve closer to ray-traced terrain and adds the twilight zone, and leaves the eclipse
+    spectrum, seen at zero phase, with the choices that match ray tracing best there
     """
 
     for name in ("lit_sky_fractions", "soft_shadows"):
@@ -69,7 +89,7 @@ def pick_light_options(params):
     eclipse = tuple(params[name] is True for name in ("lit_sky_fractions", "soft_shadows"))
     phase = tuple(params[name] is not False for name in ("lit_sky_fractions", "soft_shadows"))
 
-    return (eclipse[0] and rough, eclipse[1]), (phase[0] and rough, phase[1])
+    return Lighting(eclipse[0] and rough, eclipse[1]), Lighting(phase[0] and rough, phase[1])
 
 
 def check_parameter_names(params):
@@ -78,3 +98,34 @@ def check_parameter_names(params):
     unknown = sorted(set(params) - set(PARAMS))
     if unknown:
         raise ValueError(f"unknown parameter(s): {', '.join(unknown)}; see PARAMS in README.md for the valid names")
+
+
+def check_parameters(params):
+    """ raises an error if params has an unknown name or a value that no run can use """
+
+    check_parameter_names(params)
+
+    def check_bounds(name, bounds):
+        """ raises an error if the number params[name] lies outside its bounds """
+        lowest, lowest_allowed, highest, highest_allowed = bounds
+        value = params[name]
+        inside = value == value and abs(value) != float("inf")
+        if lowest is not None:
+            inside = inside and (value >= lowest if lowest_allowed else value > lowest)
+        if highest is not None:
+            inside = inside and (value <= highest if highest_allowed else value < highest)
+        if not inside:
+            raise ValueError(f"{name} = {value!r} is outside its range")
+
+    for name, bounds in BOUNDS.items():
+        check_bounds(name, bounds)
+    for name, bounds in OPTIONAL_BOUNDS.items():
+        if params[name] is not None:
+            check_bounds(name, bounds)
+
+    if not params["lam_min"] < params["lam_max"]:
+        raise ValueError(f"lam_min = {params['lam_min']} must be below lam_max = {params['lam_max']}")
+    if params["melt_test"] not in ("column", "surface"):
+        raise ValueError(f"melt_test must be 'column' or 'surface', not {params['melt_test']!r}")
+    if not params["return_eclipse"] and params["phase_curve_angles"] is None:
+        raise ValueError("return_eclipse = False leaves nothing to calculate without phase_curve_angles")

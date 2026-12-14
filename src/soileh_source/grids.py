@@ -1,5 +1,7 @@
 """ wavelength grid and quadrature nodes """
 
+from functools import lru_cache
+
 import numpy as np
 from numpy.polynomial.legendre import leggauss
 
@@ -14,12 +16,16 @@ def make_wavelength_grid(params):
     return np.sqrt(lam_edges[:-1] * lam_edges[1:]), np.diff(lam_edges), lam_edges
 
 
+@lru_cache(maxsize=None)
 def make_gauss_nodes(n_nodes):
-    """ returns Gauss-Legendre nodes and weights on [0, 1] """
+    """ returns Gauss-Legendre nodes and weights on [0, 1]; they are kept for the next call, so read-only """
 
     x, weight = leggauss(n_nodes)
+    node, weight = 0.5 * (x + 1), 0.5 * weight
+    node.setflags(write=False)
+    weight.setflags(write=False)
 
-    return 0.5 * (x + 1), 0.5 * weight
+    return node, weight
 
 
 def make_panel_edges(lower, upper, n_end):

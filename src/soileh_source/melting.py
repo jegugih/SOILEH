@@ -89,7 +89,7 @@ def solve_melt_point(response, mu0, S, F_int, n, return_albedos=False):
                  smith_G=1.0, exchange_fraction=np.zeros(1), sky_fraction=np.ones(1), cos_theta=np.ones(1),
                  I_thermal=(1.0 - reflectance) * B, I_reflected=np.zeros(lam.size), T=np.full((response.n_layers, 1), T),
                  energy_ratio=energy_out / (starlight + F_int), bottom_leak=0.0, U_pool=np.zeros(lam.size),
-                 n_pool_iterations=0, pool_change=0.0)
+                 n_pool_iterations=0, pool_change=0.0, newton_residual=0.0, absorbed_starlight=(1.0 - reflectance) * starlight)
     if return_albedos:
         point["F_reflected_to_sky"] = reflectance * mu0 * S
         point["I_reflected_zero_phase"] = np.zeros(lam.size)
