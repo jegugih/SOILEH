@@ -3,7 +3,7 @@ what an observer sees of the columns of one disk point: their intensities, tabul
 turn those into the flux toward an observer anywhere; the eclipse under a stellar disk, the phase curve and the
 contribution functions all look through these
 symbols as in column.py; mu0, mu: cosines of the stellar and observer zenith angles at a point of the surface
-Delta: azimuth between star and observer seen from a point
+Delta: azimuth between star and observer seen from a point; psi: azimuth about the substellar point, 0 toward the observer
 array axes: a phase angles; m views; l wavelength; j layers; n columns; e exit nodes
 """
 
@@ -19,6 +19,8 @@ EXIT_PANEL_EDGES = np.array([0.0, 0.002, 0.01, 0.04, 0.15, 0.4, 1.0])
 N_EXIT_NODES = 8                # per panel; interpolation in a panel is within 1e-5 of the formal solution at any exit
 
 THICK_EXPONENT = 40.0           # optical path beyond which 1 - exp(-path) is 1 to rounding
+
+N_RING_NODES = 32               # Gauss nodes in psi on the part of each ring of constant mu0 that the observer sees
 
 
 # ---------------------------------------------------------------- exit cosines
@@ -51,6 +53,51 @@ def calculate_interpolation_weights(exit_cosines):
     weights = np.where(at_node.any(axis=1, keepdims=True), at_node, terms / terms.sum(axis=1, keepdims=True))
 
     return panel[:, None] * N_EXIT_NODES + np.arange(N_EXIT_NODES), weights
+
+
+# ---------------------------------------------------------------- where the observers stand
+def make_ring_nodes(mu0, alpha):
+    """
+    returns mu, Delta [rad] and the weights of Gauss nodes on the part of the ring at mu0 that the observer sees, for each
+    phase angle alpha [rad], (a, N_RING_NODES); the weights integrate over psi in [0, 2 pi), both halves of the ring
+    """
+
+    sin_zenith = np.sqrt(1 - mu0**2)
+    cos_alpha, sin_alpha = np.cos(alpha)[:, None], np.sin(alpha)[:, None]
+
+    # azimuth where the ring crosses the observer's horizon, mu = 0
+    with np.errstate(divide="ignore", invalid="ignore"):
+        cos_psi_max = np.where(sin_zenith * sin_alpha > 0, -mu0 * cos_alpha / (sin_zenith * sin_alpha),
+                               np.where(mu0 * cos_alpha > 0, -1.0, 1.0))
+    psi_max = np.arccos(np.clip(cos_psi_max, -1.0, 1.0))
+
+    # Gauss nodes on the arc seen, twice for the mirror half
+    node, node_weight = grids.make_gauss_nodes(N_RING_NODES)
+    psi, weight = psi_max * node, 2 * psi_max * node_weight
+
+    # observer's zenith cosine at each node, and the azimuth between star and observer there, from spherical triangles
+    mu = np.clip(mu0 * cos_alpha + sin_zenith * sin_alpha * np.cos(psi), 0.0, 1.0)
+    sin_view = np.sqrt(1 - mu**2)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        cos_Delta = np.where(sin_zenith * sin_view > 0, (cos_alpha - mu0 * mu) / (sin_zenith * sin_view), 1.0)
+
+    return mu, np.arccos(np.clip(cos_Delta, -1.0, 1.0)), weight
+
+
+def build_point_views(facet_grid, columns, mu0, looks_from_star, alpha=None):
+    """
+    returns the view weights (a, n, e) of the observers of one disk point through the exit nodes, as a dict:
+        "eclipse"   the observer in line with the star's center, who under a stellar disk sees penumbra too, if looks_from_star
+        "ring"      the observers of a phase curve at phase angles alpha [rad], who see the whole ring at mu0, if alpha is given
+    """
+
+    views = {}
+    if looks_from_star and mu0 > 0:
+        views["eclipse"] = build_view_weights(facet_grid, columns, np.array([[mu0]]), np.zeros((1, 1)), np.array([[1.0 / mu0]]))
+    if alpha is not None:
+        views["ring"] = build_view_weights(facet_grid, columns, *make_ring_nodes(mu0, alpha))
+
+    return views
 
 
 # ---------------------------------------------------------------- weights of the columns toward observers
@@ -115,10 +162,17 @@ def tabulate_single_scattering(response, cos_incidence, S, backscatter, beam_wei
     beam_weights: for several beams per column, with cos_incidence then (n_lit, beams) too
     """
 
+    # several beams per column: the columns that a beam meets at the same cosine share its table
     if beam_weights is not None:
-        nothing = np.zeros((response.lam.size, cos_incidence.shape[0], (EXIT_PANEL_EDGES.size - 1) * N_EXIT_NODES))
-        return sum((weight[None, :, None] * tabulate_single_scattering(response, cosine, S, backscatter)
-                    for cosine, weight in zip(cos_incidence.T, beam_weights.T) if weight.any()), nothing)
+        table = np.zeros((response.lam.size, cos_incidence.shape[0], (EXIT_PANEL_EDGES.size - 1) * N_EXIT_NODES))
+        for cosine, weight in zip(cos_incidence.T, beam_weights.T):
+            lit = np.flatnonzero(weight)
+            if lit.size:
+                distinct, which = np.unique(cosine[lit], return_inverse=True)
+                of_beam = tabulate_single_scattering(response, distinct, S, backscatter)[:, which, :]
+                of_beam *= weight[lit][None, :, None]
+                table[:, lit, :] += of_beam
+        return table
 
     # true albedo and optical depth behind the scaled ones, as in column.RegolithResponse.calculate_emergent_intensity
     omega, tau, normalization = scattering.pick_single_scattering(response.omega, response.tau_int[:, -1], backscatter, cos_incidence)
@@ -148,28 +202,39 @@ def sum_seen_pool(view_weights, exchange_fraction, per_E, U_pool):
 
 
 # ---------------------------------------------------------------- flux of one disk point
-def calculate_seen_flux(response, exit_response, point, view_weights, S, backscatter, phase_averages, B_eq=None):
+def sum_seen_beam(response, exit_response, columns, views, S, backscatter, B_eq):
     """
-    returns the thermal and the reflected flux that a disk point of regolith sends through view_weights (a, n, e), (a, l)
-    each; phase_averages: single and multiple scattering at each a, (a, l) each, None if the scattering is isotropic
-    B_eq: the equivalent source of the beam in the lit columns (l, j, n_lit), if at hand
+    returns the flux of the starlight that the lit columns scatter out of the beam toward each of views, as a dict of
+    the multiple and the single scattering for a phase function of 1, (a, l) each; it doesn't depend on the temperatures
+    views: from build_point_views; B_eq: the equivalent source of the beam in the lit columns (l, j, n_lit)
     """
 
-    lit = point["cos_incidence"] > 0
+    lit = columns["cos_incidence"] > 0
+    cos_incidence, beam_weights = facets.pick_beams(columns)
+
+    # intensities of the lit columns at the exit nodes, (l, n_lit, e) each
+    multiple = B_eq.transpose(0, 2, 1) @ exit_response["scattered_per_B"].transpose(0, 2, 1)
+    single = tabulate_single_scattering(response, cos_incidence, S, backscatter, beam_weights)
+
+    return {name: (sum_seen_flux(view_weights[:, lit], multiple), sum_seen_flux(view_weights[:, lit], single))
+            for name, view_weights in views.items()}
+
+
+def calculate_seen_flux(exit_response, point, view_weights, emission, seen_beam, phase_averages=None):
+    """
+    returns the thermal and the reflected flux that a disk point of regolith sends through view_weights (a, n, e), (a, l) each
+    emission: tabulate_emission of its columns; seen_beam: the beam's multiple and single scattering through the same
+    view (sum_seen_beam); phase_averages: single and multiple scattering at each a, (a, l) each, None if isotropic
+    """
+
     v = point["exchange_fraction"]
-    cos_incidence, beam_weights = facets.pick_beams(point)
 
     # thermal photons: emitted by the columns, or scattered by them out of the pool
-    B = planck.calculate_planck(response.lam, point["T"])
-    F_thermal = (sum_seen_flux(view_weights, tabulate_emission(exit_response, B))
+    F_thermal = (sum_seen_flux(view_weights, emission)
                  + sum_seen_pool(view_weights, v, exit_response["per_E"], point["U_pool_thermal"]))
 
     # stellar photons: multiple and single scattering of the beam in the lit columns, and the pool's starlight in all
-    if B_eq is None:
-        B_eq = response.calculate_beam_source(cos_incidence, S, beam_weights)
-    F_multiple = sum_seen_flux(view_weights[:, lit], B_eq.transpose(0, 2, 1) @ exit_response["scattered_per_B"].transpose(0, 2, 1))
-    F_single = sum_seen_flux(view_weights[:, lit],
-                             tabulate_single_scattering(response, cos_incidence, S, backscatter, beam_weights))
+    F_multiple, F_single = seen_beam
     F_pool = sum_seen_pool(view_weights, v, exit_response["per_E"], point["U_pool_stellar"])
 
     if phase_averages is None:
@@ -178,21 +243,11 @@ def calculate_seen_flux(response, exit_response, point, view_weights, S, backsca
     return F_thermal, F_multiple * multiple_scattering + F_single * single_scattering + F_pool
 
 
-def calculate_point_intensity(response, exit_response, facet_grid, point, mu0, S, backscatter, B_eq=None):
-    """
-    returns the thermal and the reflected intensity (l) of a disk point toward an observer in line with the star's
-    center, through the same exit nodes as the phase curve; under a stellar disk that observer sees penumbra too
-    backscatter: its single and multiple scattering are those of the observer's phase angle; B_eq: as calculate_seen_flux
-    """
+def pick_phase_averages(backscatter, n_lam):
+    """ returns the single and the multiple scattering of a backscatter setup for one view, (1, l) each; None if isotropic """
 
-    if mu0 <= 0:
-        return np.zeros(response.lam.size), np.zeros(response.lam.size)
+    if backscatter is None:
+        return None
 
-    view_weights = build_view_weights(facet_grid, point, np.array([[mu0]]), np.zeros((1, 1)), np.array([[1.0 / mu0]]))
-    phase_averages = None
-    if backscatter is not None:
-        phase_averages = (np.broadcast_to(backscatter["single_scattering"], response.lam.shape)[None],
-                          np.broadcast_to(backscatter["multiple_scattering"], response.lam.shape)[None])
-    F_thermal, F_reflected = calculate_seen_flux(response, exit_response, point, view_weights, S, backscatter, phase_averages, B_eq)
-
-    return F_thermal[0], F_reflected[0]
+    return (np.broadcast_to(backscatter["single_scattering"], (n_lam,))[None],
+            np.broadcast_to(backscatter["multiple_scattering"], (n_lam,))[None])

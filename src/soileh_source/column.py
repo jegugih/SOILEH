@@ -410,16 +410,20 @@ class RegolithResponse:
         if beam_weights is None:
             return cos_incidence * S[:, None, None] * np.exp(-self.tau_int[:, :, None] / cos_incidence)
 
-        # several beams per column: add them one at a time, in one buffer
-        F_beam = np.zeros((self.lam.size, self.n_layers + 1, cos_incidence.shape[0]))
-        minus_tau = -self.tau_int[:, :, None]
+        # several beams per column: add them one at a time, in one buffer (n, l, i + 1), whose columns come first so that
+        # the columns a beam meets at the same cosine, e.g. the levels of one bin under a stellar disk, share its
+        # attenuation at the cost of a copy
+        F_beam = np.zeros((cos_incidence.shape[0], self.lam.size, self.n_layers + 1))
+        minus_tau = -self.tau_int[None, :, :]
         for cosine, weight in zip(cos_incidence.T, beam_weights.T):
-            if weight.any():
-                attenuated = np.exp(minus_tau / cosine)
-                attenuated *= weight * cosine * S[:, None, None]
-                F_beam += attenuated
+            lit = np.flatnonzero(weight)
+            if lit.size:
+                distinct, which = np.unique(cosine[lit], return_inverse=True)
+                attenuated = np.exp(minus_tau / distinct[:, None, None])[which]
+                attenuated *= (weight * cosine)[lit][:, None, None] * S[None, :, None]
+                F_beam[lit] += attenuated
 
-        return F_beam
+        return np.ascontiguousarray(F_beam.transpose(1, 2, 0))
 
     def calculate_beam_source(self, cos_incidence, S, beam_weights=None, removed=None):
         """
@@ -520,40 +524,73 @@ class RegolithResponse:
         E_thermal, E_stellar: parts of E (l, n); backscatter: from scattering.build_backscatter, None is isotropic scattering
         """
 
-        # share of each layer's source, and of the light coming up through the bottom, that leaves along the line of sight
+        I_thermal, I_pool = self.calculate_emergent_thermal(cos_incidence, B, E_thermal, E_stellar)
+        emergent_beam = self.calculate_emergent_beam(cos_incidence, B_eq, backscatter)
+
+        return I_thermal, self.calculate_emergent_starlight(cos_incidence, S, emergent_beam, I_pool, backscatter)
+
+    def calculate_exit_weights(self, cos_incidence):
+        """
+        returns the share of each layer's source (l, i, n), and of the light coming up through the bottom (l, n), that
+        leaves lit columns along cos_incidence (n)
+        """
+
         layer_weight = (np.exp(-self.tau_int[:, :-1, None] / cos_incidence)
                         - np.exp(-self.tau_int[:, 1:, None] / cos_incidence))
         bottom_weight = np.exp(-self.tau_int[:, -1, None] / cos_incidence) / np.pi
-        tau_bottom = self.tau_int[:, -1, None]
 
-        def calculate_diffuse_source(B_source, E):
-            """ returns the scattered source of the layers (l, i, n) and the upward flux at the bottom (l, n) """
-            scattered = self.scattering_per_B @ B_source + self.scattering_per_E[:, :, None] * E[:, None, :]
-            U_bottom = (self.U_bottom_per_B[:, None, :] @ B_source)[:, 0, :] + self.U_bottom_per_E[:, None] * E
-            return scattered, U_bottom
+        return layer_weight, bottom_weight
+
+    def calculate_emergent_thermal(self, cos_incidence, B, E_thermal, E_stellar):
+        """
+        returns what leaves lit columns back toward the star but for the beam, (l, n) each: the thermal intensity, emitted
+        by the layers or scattered by them, and the intensity of the pool's starlight E_stellar, which has no surge
+        """
+
+        layer_weight, bottom_weight = self.calculate_exit_weights(cos_incidence)
 
         # thermal photons: emitted by the layers, or scattered by them
-        scattered, U_bottom = calculate_diffuse_source(B, E_thermal)
+        scattered = self.scattering_per_B @ B + self.scattering_per_E[:, :, None] * E_thermal[:, None, :]
+        U_bottom = (self.U_bottom_per_B[:, None, :] @ B)[:, 0, :] + self.U_bottom_per_E[:, None] * E_thermal
         I_thermal = np.sum((self.one_minus_omega[:, None, None] * B + scattered) * layer_weight, 1) + U_bottom * bottom_weight
 
-        # stellar photons with isotropic scattering: multiple scattering, plus the exact single scattering
-        if backscatter is None:
-            scattered, U_bottom = calculate_diffuse_source(B_eq, E_stellar)
-            single = self.omega[:, None] * S[:, None] / (8 * np.pi) * (-np.expm1(-2 * tau_bottom / cos_incidence))
-            return I_thermal, np.sum(scattered * layer_weight, 1) + U_bottom * bottom_weight + single
-
-        # otherwise keep the beam's multiple scattering (coherent backscatter) apart from the other facets' light (no surge)
-        I_multiple = (np.sum((self.scattering_per_B @ B_eq) * layer_weight, 1)
-                      + (self.U_bottom_per_B[:, None, :] @ B_eq)[:, 0, :] * bottom_weight)
+        # stellar photons that come from the other facets
         I_pool = (np.sum(self.scattering_per_E[:, :, None] * E_stellar[:, None, :] * layer_weight, 1)
                   + self.U_bottom_per_E[:, None] * E_stellar * bottom_weight)
 
-        # single scattering with the phase function and the surge, which N_S = 1 + B_S0 M keeps from adding energy
-        omega_true, tau_true, normalization = pick_single_scattering(self.omega, self.tau_int[:, -1], backscatter, cos_incidence)
-        boost = np.reshape(backscatter["single_scattering"], (-1, 1)) / normalization
-        I_single = omega_true[:, None] * boost * S[:, None] / (8 * np.pi) * (-np.expm1(-2 * tau_true[:, None] / cos_incidence))
+        return I_thermal, I_pool
 
-        return I_thermal, I_multiple * backscatter["multiple_scattering"][:, None] + I_pool + I_single
+    def calculate_emergent_beam(self, cos_incidence, B_eq, backscatter=None):
+        """
+        returns what lit columns send back toward the star of the beam, whatever their temperatures, (l, n) each: the
+        intensity of its multiple scattering, and the share 1 - exp(-2 tau / mu0) of its single scattering that the
+        column holds; B_eq: the beam's equivalent source (l, j, n)
+        """
+
+        layer_weight, bottom_weight = self.calculate_exit_weights(cos_incidence)
+        I_multiple = (np.sum((self.scattering_per_B @ B_eq) * layer_weight, 1)
+                      + (self.U_bottom_per_B[:, None, :] @ B_eq)[:, 0, :] * bottom_weight)
+        _, tau_true, _ = pick_single_scattering(self.omega, self.tau_int[:, -1], backscatter, cos_incidence)
+
+        return I_multiple, -np.expm1(-2 * tau_true[:, None] / cos_incidence)
+
+    def calculate_emergent_starlight(self, cos_incidence, S, emergent_beam, I_pool, backscatter=None):
+        """
+        returns the stellar intensity (l, n) leaving lit columns back toward the star: the beam's multiple scattering with
+        the coherent backscatter, the pool's starlight, and the exact single scattering with the phase function and the
+        surge, which N_S = 1 + B_S0 M keeps from adding energy
+        emergent_beam: from calculate_emergent_beam; backscatter: its averages are those of the observer's phase angle
+        """
+
+        I_multiple, held = emergent_beam
+        omega_true, _, normalization = pick_single_scattering(self.omega, self.tau_int[:, -1], backscatter, cos_incidence)
+        if backscatter is None:
+            return I_multiple + I_pool + omega_true[:, None] * S[:, None] / (8 * np.pi) * held
+
+        boost = np.reshape(backscatter["single_scattering"], (-1, 1)) / normalization
+        I_single = omega_true[:, None] * boost * S[:, None] / (8 * np.pi) * held
+
+        return I_multiple * backscatter["multiple_scattering"][:, None] + I_pool + I_single
 
     def calculate_exit_response(self, exit_cosines):
         """

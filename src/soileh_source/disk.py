@@ -40,12 +40,13 @@ class DiskSolution:
 
 
 def solve_disk(params, response, exit_response, system, backscatter, backscatter_zero_phase, theta_star, lighting,
-               map_points=map, seen_at_eclipse=True):
+               map_points=map, seen_at_eclipse=True, phases=None):
     """
     solves the disk points for one Lighting, then replaces those above the solidus by melt; returns a DiskSolution
-    exit_response: response.calculate_exit_response(observer.make_exit_nodes()), needed under a stellar disk
+    exit_response: response.calculate_exit_response(observer.make_exit_nodes()), needed under a stellar disk and for phases
     theta_star: angular radius of the star [rad]; map_points: applies a function to several mu0, e.g. the map of a thread pool
     seen_at_eclipse: False leaves out what only the eclipse spectrum needs, the intensities at zero phase and the contributions
+    phases: the phase angles of a phase curve that looks at these points (phase_curve.prepare_phases)
     """
 
     disk_sources = stellar_disk.make_disk_sources(theta_star, params["ld_u"]) if lighting.soft_shadows else None
@@ -56,7 +57,8 @@ def solve_disk(params, response, exit_response, system, backscatter, backscatter
         """ solves a disk point of regolith with stellar zenith cosine mu0 """
         return disk_point.solve_disk_point(response, facet_grid, mu0, system["S"], system["F_int"], params["rerad"],
                                            backscatter, params["return_albedos"], backscatter_zero_phase,
-                                           params["return_contributions"] and seen_at_eclipse, exit_response, seen_at_eclipse)
+                                           params["return_contributions"] and seen_at_eclipse, exit_response, seen_at_eclipse,
+                                           phases)
 
     mu, mu_weight = grids.make_gauss_nodes(params["n_mu"])
     points = list(map_points(solve_regolith, mu))

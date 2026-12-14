@@ -77,22 +77,27 @@ def run_soileh(params, response=None, verbose=True, check_response=True):
     if (has_eclipse and eclipse_lighting.soft_shadows) or has_phase_curve:
         exit_response = response.calculate_exit_response(observer.make_exit_nodes())
 
-    def solve_disk(lighting, map_points, seen_at_eclipse):
+    # the phase angles of a phase curve, which the disk points that it looks at need when they are solved; the eclipse's
+    # disk serves it too if the lighting is the same
+    phases = phase_curve.prepare_phases(params, lam, backscatter, theta_star) if has_phase_curve else None
+    shares_disk = has_eclipse and has_phase_curve and phase_lighting == eclipse_lighting
+
+    def solve_disk(lighting, map_points, seen_at_eclipse, phases):
         """ solves the disk points for one Lighting, for the eclipse spectrum or for the phase curve alone """
         return disk.solve_disk(params, response, exit_response, system, backscatter, backscatter_zero_phase, theta_star, lighting,
-                               map_points, seen_at_eclipse)
+                               map_points, seen_at_eclipse, phases)
 
     # solve the disk points in parallel threads (NumPy releases the GIL)
     n_threads = params["n_threads"] or min(params["n_mu"], os.cpu_count())
     with ThreadPoolExecutor(n_threads) as threads:
-        eclipse_disk = solve_disk(eclipse_lighting, threads.map, True) if has_eclipse else None
+        eclipse_disk = solve_disk(eclipse_lighting, threads.map, True, phases if shares_disk else None) if has_eclipse else None
 
         # the disk points seen from each phase angle of a phase curve, solved again if its lighting differs from the eclipse's
         phase_disk, observed_phases = None, None
         if has_phase_curve:
-            phase_disk = eclipse_disk if has_eclipse and phase_lighting == eclipse_lighting else solve_disk(phase_lighting, threads.map, False)
+            phase_disk = eclipse_disk if shares_disk else solve_disk(phase_lighting, threads.map, False, phases)
             observed_phases = phase_curve.calculate_phase_curve(params, response, exit_response, phase_disk, system, F_star,
-                                                                backscatter, theta_star, threads.map)
+                                                                phases, theta_star)
             observed_phases.update(observables.summarize_disk(phase_disk, system, dlam, params["return_albedos"]))
 
     # collect the results: what the run shares, then each solution of the disk with its own lighting and diagnostics
@@ -116,3 +121,4 @@ def run_soileh(params, response=None, verbose=True, check_response=True):
         write.write_outputs(params, out)
 
     return out
+
