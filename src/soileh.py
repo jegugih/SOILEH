@@ -30,6 +30,7 @@ from soileh_source import phys_const as pc
 from soileh_source import planck
 from soileh_source import read
 from soileh_source import scattering
+from soileh_source import stellar_disk
 from soileh_source import write
 from soileh_source.parameters import PARAMS, check_parameter_names
 
@@ -57,16 +58,23 @@ def run_soileh(params, response=None, verbose=True, check_response=True):
         response = column.build_regolith_response(params, lam, dlam, omega_star, delta_star)
     elif check_response:
         column.check_response(response, params, lam, omega_star, delta_star)
-    facet_grid = facets.FacetGrid(params["rms"], params["n_theta"], params["n_phi"])
     system = observables.calculate_system(params, F_star, dlam)
     alpha, theta_star = scattering.calculate_eclipse_geometry(params)
     backscatter, backscatter_zero_phase = scattering.build_backscatter_for_run(params, lam, omega_star, delta_star, alpha, theta_star)
+    disk_sources = stellar_disk.make_disk_sources(theta_star, params["ld_u"]) if params["soft_shadows"] else None
+    facet_grid = facets.FacetGrid(params["rms"], params["n_theta"], params["n_phi"], lit_sky_fractions=params["lit_sky_fractions"],
+                                  disk_sources=disk_sources)
+
+    # what a column sends along the exit nodes per unit source, for an observer away from the star or under a stellar disk
+    exit_response = None
+    if params["soft_shadows"] or params["phase_curve_angles"] is not None:
+        exit_response = response.calculate_exit_response(phase_curve.make_exit_nodes())
 
     def solve_regolith(mu0):
         """ solves a disk point of regolith with stellar zenith cosine mu0 """
         return disk_point.solve_disk_point(response, facet_grid, mu0, system["S"], system["F_int"], params["rerad"],
                                            backscatter, params["return_albedos"], backscatter_zero_phase,
-                                           params["return_contributions"])
+                                           params["return_contributions"], exit_response)
 
     # solve the disk points in parallel threads (NumPy releases the GIL), then replace those above the solidus by melt
     mu, mu_weight = grids.make_gauss_nodes(params["n_mu"])
@@ -81,9 +89,9 @@ def run_soileh(params, response=None, verbose=True, check_response=True):
         # the same disk points seen from each phase angle of a phase curve
         observed_phases = None
         if params["phase_curve_angles"] is not None:
-            observed_phases = phase_curve.calculate_phase_curve(params, response, facet_grid, mu, mu_weight, disk_points, melt,
-                                                                system, F_star, backscatter, theta_star, solve_regolith,
-                                                                threads.map)
+            observed_phases = phase_curve.calculate_phase_curve(params, response, exit_response, facet_grid, mu, mu_weight,
+                                                                disk_points, melt, system, F_star, backscatter, theta_star,
+                                                                solve_regolith, threads.map)
 
     # sum over the disk
     F_thermal, F_reflected, A_g_glint = observables.calculate_planet_flux(mu, mu_weight, disk_points, melt, alpha, system["S"])

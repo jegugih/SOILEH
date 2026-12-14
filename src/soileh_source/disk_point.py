@@ -8,6 +8,8 @@ import warnings
 import numpy as np
 
 from soileh_source import contribution
+from soileh_source import facets
+from soileh_source import phase_curve
 from soileh_source import phys_const as pc
 from soileh_source import planck
 from soileh_source.column import ConvergenceWarning
@@ -20,7 +22,7 @@ GUESS_EMISSIVITY = 0.9          # factor on the absorbed flux in the first guess
 
 def build_pool(response, columns, lit, heating_beam, U_beam_lit, U_beam, F_interior):
     """
-    builds the pool at the start of its iteration, as a dict; None if no facet sees another
+    builds the pool at the start of its iteration, as a dict; None if no facet sees another or nothing heats them
     its stellar part is exact, U_stellar = <U_beam> / (1 - beta R), with beta = <v>
         <>: mean over the columns, weighted by area and exchange fraction v; R: diffuse reflectance
         U_beam: starlight scattered out of the columns [W m^-2 um^-1] (U_beam_lit: of the lit ones only)
@@ -41,6 +43,8 @@ def build_pool(response, columns, lit, heating_beam, U_beam_lit, U_beam, F_inter
     power_in = np.zeros(lit.size)
     power_in[lit] = heating_beam.sum(axis=0) + U_beam_lit.T @ response.dlam
     power = np.sum(weight * (power_in + F_interior)) / weight.sum() / (1.0 - beta)
+    if not power > 0:
+        return None
     power_thermal = max(power - np.sum(U_stellar * response.dlam), 0.0)
 
     # first guess of the thermal spectrum
@@ -97,12 +101,13 @@ def pool_loop(response, columns, pool, heating_fixed, mu0):
 
 
 def solve_disk_point(response, facet_grid, mu0, S, F_int=0.0, rerad=True, backscatter=None, return_albedos=False,
-                     backscatter_zero_phase=None, return_contributions=False):
+                     backscatter_zero_phase=None, return_contributions=False, exit_response=None):
     """
     solves the temperatures at one disk point and returns its intensity toward the observer and its columns, as a dict
     S [W m^-2 um^-1]; F_int: internal heat flux [W m^-2]; backscatter only changes what the observer sees
     return_albedos: adds the reflected intensity at zero phase and the starlight reflected to the sky per unit horizontal area
     return_contributions: adds where the starlight is absorbed and which layers emit the thermal light seen (contribution.py)
+    exit_response: response.calculate_exit_response(phase_curve.make_exit_nodes()), needed under a stellar disk
     """
 
     columns = facet_grid.build_columns(mu0, rerad=rerad)
@@ -111,7 +116,9 @@ def solve_disk_point(response, facet_grid, mu0, S, F_int=0.0, rerad=True, backsc
     n_lam, n_columns = response.lam.size, cos_incidence.size
 
     # heating by the direct beam and from the interior, and the starlight scattered out of the top
-    B_eq, heating_beam, U_beam_lit, bottom_leak = response.calculate_beam_response(cos_incidence[lit], S)
+    soft_shadows = "beam_cosines" in columns
+    beam_cosines, beam_weights = facets.pick_beams(columns)
+    B_eq, heating_beam, U_beam_lit, bottom_leak = response.calculate_beam_response(beam_cosines, S, beam_weights)
     F_interior = F_int * columns["cos_theta"]
     heating_fixed = np.zeros((response.n_layers, n_columns))
     heating_fixed[:, lit] = heating_beam
@@ -130,28 +137,36 @@ def solve_disk_point(response, facet_grid, mu0, S, F_int=0.0, rerad=True, backsc
     E_thermal, E_stellar = np.outer(U_pool_thermal, v), np.outer(U_pool_stellar, v)
     U_top = response.calculate_thermal_flux(B) + U_beam + response.R_diffuse[:, None] * (E_thermal + E_stellar)
     energy_out = np.sum(area * columns["sky_fraction"] * (response.dlam @ U_top))
-    energy_in = mu0 * np.sum(S * response.dlam) + F_int
+    energy_in = columns["horizontal_flux"] * np.sum(S * response.dlam) + F_int if soft_shadows else mu0 * np.sum(S * response.dlam) + F_int
+    energy_ratio, leak_ratio = ((energy_out / energy_in, np.sum(area[lit] * bottom_leak) / energy_in) if energy_in > 0
+                                else (np.nan, 0.0))
+    point = dict(columns, T=T_lay, energy_ratio=energy_ratio, bottom_leak=leak_ratio, U_pool=U_pool_thermal + U_pool_stellar,
+                 U_pool_thermal=U_pool_thermal, U_pool_stellar=U_pool_stellar, n_pool_iterations=n_pool_iterations,
+                 pool_change=pool_change)
 
     def calculate_visible_intensity(backscatter_setup):
         """ returns the thermal and stellar intensity of the point: its lit columns, each seen along its own incidence """
+        if soft_shadows:
+            return phase_curve.calculate_point_intensity(response, exit_response, facet_grid, point, mu0, S, backscatter_setup)
         I_thermal, I_stellar = response.calculate_emergent_intensity(cos_incidence[lit], S, B[:, :, lit], B_eq, E_thermal[:, lit],
                                                                      E_stellar[:, lit], backscatter_setup)
         return I_thermal @ columns["visible_weight"][lit], I_stellar @ columns["visible_weight"][lit]
 
-    I_thermal, I_reflected = calculate_visible_intensity(backscatter)
-    point = dict(columns, I_thermal=I_thermal, I_reflected=I_reflected, T=T_lay, energy_ratio=energy_out / energy_in,
-                 bottom_leak=np.sum(area[lit] * bottom_leak) / energy_in, U_pool=U_pool_thermal + U_pool_stellar,
-                 U_pool_thermal=U_pool_thermal, U_pool_stellar=U_pool_stellar, n_pool_iterations=n_pool_iterations,
-                 pool_change=pool_change)
+    point["I_thermal"], point["I_reflected"] = calculate_visible_intensity(backscatter)
 
     # for the albedos
     if return_albedos:
         point["F_reflected_to_sky"] = (U_beam + response.R_diffuse[:, None] * E_stellar) @ (area * columns["sky_fraction"])
-        point["I_reflected_zero_phase"] = (I_reflected if backscatter_zero_phase is None
+        point["I_reflected_zero_phase"] = (point["I_reflected"] if backscatter_zero_phase is None
                                            else calculate_visible_intensity(backscatter_zero_phase)[1])
 
     # where the starlight is absorbed, and where the thermal light seen is emitted
     if return_contributions:
-        point.update(contribution.calculate_point_contributions(response, columns, lit, B, E_thermal, heating_beam, U_pool_stellar))
+        view_weights = None
+        if soft_shadows and mu0 > 0:
+            view_weights = phase_curve.build_view_weights(facet_grid, point, np.array([[mu0]]), np.zeros((1, 1)),
+                                                          np.array([[1.0 / mu0]]))[0]
+        point.update(contribution.calculate_point_contributions(response, columns, lit, B, E_thermal, heating_beam, U_pool_stellar,
+                                                                view_weights, exit_response))
 
     return point

@@ -315,19 +315,25 @@ class RegolithResponse:
         self.K_cond[lower, upper] += conductance
 
     # ------------------------------------------------------------ response to starlight and temperature
-    def calculate_beam_response(self, cos_incidence, S):
+    def calculate_beam_response(self, cos_incidence, S, beam_weights=None):
         """
         returns what the direct beam S does in lit columns: the equivalent source B_eq (l, j, n), the absorbed flux per
         layer (i, n), the flux scattered out of the top (l, n) and the flux lost through the bottom (n)
         B_eq: the Planck function whose emission would equal the light that each layer scatters out of the beam
+        beam_weights: for several beams per column, e.g. from a stellar disk, with cos_incidence then (n, beams) too
         """
 
         # direct flux at the interfaces, and what each layer removes from it
-        F_beam = cos_incidence * S[:, None, None] * np.exp(-self.tau_int[:, :, None] / cos_incidence)
+        if beam_weights is None:
+            F_beam = cos_incidence * S[:, None, None] * np.exp(-self.tau_int[:, :, None] / cos_incidence)
+        else:
+            F_beam = np.zeros((self.lam.size, self.n_layers + 1, cos_incidence.shape[0]))
+            for cosine, weight in zip(cos_incidence.T, beam_weights.T):
+                F_beam += weight * cosine * S[:, None, None] * np.exp(-self.tau_int[:, :, None] / cosine)
         removed = F_beam[:, :-1] - F_beam[:, 1:]
 
         B_eq = (self.omega / (4 * np.pi * self.one_minus_omega))[:, None, None] * removed / self.delta_tau[:, :, None]
-        heating = (self.heating_matrix @ B_eq.reshape(self.lam.size * self.n_layers, cos_incidence.size)
+        heating = (self.heating_matrix @ B_eq.reshape(self.lam.size * self.n_layers, cos_incidence.shape[0])
                    + np.sum(removed * self.dlam[:, None, None], 0))
         U_top = self.calculate_thermal_flux(B_eq)
         bottom_leak = np.sum(F_beam[:, -1, :] * self.dlam[:, None], 0)
@@ -395,7 +401,7 @@ class RegolithResponse:
             warnings.warn(f"Newton not converged in {active.size} column(s) (max|res|/F = "
                           f"{np.max(np.abs(residual) / total_heating[active]):.2e})", ConvergenceWarning)
 
-        if T_lay.min() < self.T_table[0] or T_lay.max() > self.T_table[-1]:
+        if T_lay.size and (T_lay.min() < self.T_table[0] or T_lay.max() > self.T_table[-1]):
             warnings.warn(f"T = {T_lay.min():.1f}-{T_lay.max():.1f} K is outside the tabulated "
                           f"{self.T_table[0]:.0f}-{self.T_table[-1]:.0f} K", ConvergenceWarning)
 

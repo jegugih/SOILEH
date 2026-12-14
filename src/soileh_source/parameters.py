@@ -13,6 +13,8 @@ PARAMS = dict(                # units and meaning: README.md
 
     rms=30.0,                 # one-directional RMS slope [deg]; 0 = smooth sphere
     rerad=True,               # radiative exchange between facets
+    lit_sky_fractions=False,  # True: the lit and the shaded parts of a facet see their own shares of the sky; False: by tilt only
+    soft_shadows=False,       # True: light and shadows of the stellar disk (limb darkening ld_u); False: of a point at its center
 
     lam_min=0.2, lam_max=200.0, n_lam=1600,          # [um], log-spaced
     n_layers=80, dz_top_frac=0.05, z_max_mult=10.0,  # depth grid; z_max_mult = None: deep enough for diffuse light at every wavelength;

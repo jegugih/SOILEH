@@ -3,8 +3,11 @@
 import numpy as np
 
 from soileh_source import grids
+from soileh_source import stellar_disk
 
 MIN_SHADOWED_SHARE = 1e-12      # smallest shadowed share of a tilt bin's area that gets its own column
+N_LIGHT_SKY_MU, N_LIGHT_SKY_AZIMUTH = 16, 16     # Gauss nodes of the sky fractions by light: per panel in mu, and in azimuth
+N_SHADOW_LEVELS = 3             # soft shadows: classes of lit area, by how much of the stellar disk lights them
 CORRELATION_SLOPE = 4.41        # lambda = 4.41 Delta / (4.41 Delta + 1), Delta in rad (van Ginneken et al. 1998)
 
 
@@ -58,15 +61,31 @@ def calculate_joint_visibility(G_star, G_view, azimuth_difference):
     return np.where(seen_and_lit, G2, 0.0)
 
 
+def pick_beams(columns):
+    """
+    returns the incidence cosines of the lit columns and the weights of their beams: (n_lit) and None for a point star,
+    (n_lit, beams) each under a stellar disk
+    """
+
+    if "beam_cosines" in columns:
+        return columns["beam_cosines"], columns["beam_weights"]
+
+    return columns["cos_incidence"][columns["cos_incidence"] > 0], None
+
+
 class FacetGrid:
     """
     stores Gaussian slopes with Smith shadowing on tilt and azimuth bins
     rms: one-directional RMS slope [deg]; tan(theta) is Rayleigh-distributed with scale tan(rms), theta: facet tilt
+    lit_sky_fractions: the lit and the shaded areas see their own shares of the sky
+    disk_sources: the stellar disk for soft shadows (stellar_disk.make_disk_sources); None is a point star
     """
 
-    def __init__(self, rms, n_theta=8, n_phi=8, n_sky=400):
+    def __init__(self, rms, n_theta=8, n_phi=8, n_sky=400, lit_sky_fractions=False, disk_sources=None):
 
         self.rms = float(rms)
+        self.lit_sky_fractions = bool(lit_sky_fractions) and self.rms > 0
+        self.disk_sources = disk_sources
 
         # tilt theta [rad] and azimuth phi [rad] of the bins; theta_weight is each tilt bin's share of the horizontal area
         if self.rms == 0:
@@ -105,8 +124,12 @@ class FacetGrid:
         """
         builds the columns of one disk point with stellar zenith cosine mu0, as a dict of arrays over the columns:
         one lit column per star-facing bin and, with rerad, the shadowed area of each tilt bin (cos_incidence = 0,
-        azimuth_bin = -1); mu0 <= 0 is the night side, all of it shadowed
+        azimuth_bin = -1, level = -1); mu0 <= 0 is the night side, all of it shadowed
+        level_edges: Smith's lit share of the star-facing area, as the edges [0, G] of the one level of lit columns
         """
+
+        if self.disk_sources is not None:
+            return self.build_soft_columns(mu0, rerad)
 
         # incidence cosine and true area of every bin
         sin_zenith = np.sqrt(1 - mu0**2)
@@ -122,7 +145,7 @@ class FacetGrid:
         tilt_bin, azimuth_bin = np.nonzero(facing)
         columns = dict(cos_incidence=cos_incidence[facing], area=bin_area[facing] * smith_G, tilt_bin=tilt_bin,
                        azimuth_bin=azimuth_bin, visible_weight=bin_area[facing] * smith_G * cos_incidence[facing] / mu0,
-                       smith_G=smith_G)
+                       smith_G=smith_G, level=np.zeros(tilt_bin.size, dtype=int), level_edges=np.array([0.0, smith_G]))
 
         # shadowed columns, which the observer doesn't see at zero phase
         if rerad:
@@ -133,15 +156,140 @@ class FacetGrid:
                            area=np.r_[columns["area"], shadowed_area[shadowed]],
                            tilt_bin=np.r_[tilt_bin, np.nonzero(shadowed)[0]],
                            azimuth_bin=np.r_[azimuth_bin, np.full(zeros.size, -1)],
+                           level=np.r_[columns["level"], np.full(zeros.size, -1)],
                            visible_weight=np.r_[columns["visible_weight"], zeros])
 
-        # properties that depend on the tilt only
+        return self.add_exchange_fractions(columns, mu0, facing[None], rerad)
+
+    def build_soft_columns(self, mu0, rerad=True):
+        """
+        builds the columns of one disk point under the stellar disk, whose center stands at zenith cosine mu0 (down to
+        -sin(theta_star), the twilight): as build_columns, but each source of the disk casts its own shadows
+        the lit area of a bin is split into N_SHADOW_LEVELS: Smith's lit share G rises with a source's elevation, and a
+        point that a low source lights is lit by the higher ones too, so the level between two values of G gets the
+        light of the sources above it only; the lowest level sees the whole disk and the higher ones are penumbra
+        each lit column has beams, one per source and half bin: beam_cosines and beam_weights (n_lit, 2 n_sources), its
+        irradiance being S sum(beam_weights beam_cosines) = S cos_incidence; the observer of the eclipse looks from the
+        disk's center and sees the levels below G there
+        """
+
+        # zenith cosine and lit share of every source, and its incidence cosine on every half bin
+        sources = self.disk_sources
+        source_mu, source_azimuth = stellar_disk.locate_sources(sources, mu0)
+        cosines = self.calculate_exit_cosines(source_mu, source_azimuth)                           # (s, theta, phi, 2)
+        source_G = self.calculate_masking(source_mu, cosines)
+        flux = sources["weight"] * np.maximum(source_mu, 0.0)
+
+        # levels: the sources in order of G, in groups; each level ends at its group's mean G
+        groups = np.array_split(np.argsort(source_G, kind="stable"), N_SHADOW_LEVELS)
+        group_G = np.array([flux[group] @ source_G[group] / flux[group].sum() if flux[group].sum() > 0 else 0.0
+                            for group in groups])
+        level_edges = np.r_[0.0, group_G]
+        level_share = np.diff(level_edges)
+
+        # weight of each source in each level: the sources of that group and of those above, with their light spread
+        # over their group's lit area, which keeps the energy of each source
+        source_weight = np.zeros((N_SHADOW_LEVELS, source_mu.size))
+        for index, group in enumerate(groups):
+            if group_G[index] > 0:
+                source_weight[:index + 1, group] = sources["weight"][group] * source_G[group] / group_G[index]
+
+        # irradiance of each level of each bin, over S: its two halves swap between the sources at +chi and -chi
+        half_weight = 0.5 * (cosines > 0)
+        irradiance = np.einsum("ks,suvh->kuv", source_weight, half_weight * cosines)
+
+        # lit columns
+        lit_levels = (irradiance > 0) & (level_share[:, None, None] > 0)
+        level, tilt_bin, azimuth_bin = np.nonzero(lit_levels)
+        area = self.bin_area[tilt_bin, azimuth_bin] * level_share[level]
+        beam_cosines = np.where(cosines > 0, cosines, 1.0)[:, tilt_bin, azimuth_bin, :]            # (s, n, 2)
+        beam_weights = source_weight[level][:, :, None] * half_weight[:, tilt_bin, azimuth_bin, :].transpose(1, 0, 2)
+
+        # what the observer at the disk's center sees: the levels below Smith's G there, the rest of that share in the shade
+        sin_zenith = np.sqrt(1 - mu0**2)
+        center_cosine = np.maximum(np.outer(self.cos_theta, np.full(self.phi.size, mu0))
+                                   + np.outer(self.sin_theta, sin_zenith * np.cos(self.phi)), 0.0)
+        smith_G = mu0 / np.sum(self.bin_area * center_cosine) if mu0 > 0 else 0.0
+        seen_area = self.bin_area * center_cosine / mu0 if mu0 > 0 else np.zeros(self.bin_area.shape)
+        seen_share = np.clip(np.minimum(level_edges[1:], smith_G) - level_edges[:-1], 0.0, None)
+        visible_weight = seen_area[tilt_bin, azimuth_bin] * seen_share[level]
+
+        columns = dict(cos_incidence=irradiance[lit_levels], area=area, tilt_bin=tilt_bin, azimuth_bin=azimuth_bin,
+                       visible_weight=visible_weight, smith_G=smith_G, level=level, level_edges=level_edges,
+                       horizontal_flux=flux.sum(),
+                       beam_cosines=beam_cosines.transpose(1, 0, 2).reshape(level.size, 2 * source_mu.size),
+                       beam_weights=beam_weights.reshape(level.size, 2 * source_mu.size))
+
+        # shadowed columns
+        if rerad:
+            n_tilts = self.theta.size
+            shadowed_area = self.tilt_area - np.bincount(tilt_bin, weights=area, minlength=n_tilts)
+            shadowed = shadowed_area > MIN_SHADOWED_SHARE * self.tilt_area
+            seen_shadowed = smith_G * seen_area.sum(axis=1) - np.bincount(tilt_bin, weights=visible_weight, minlength=n_tilts)
+            zeros = np.zeros(np.count_nonzero(shadowed))
+            columns.update(cos_incidence=np.r_[columns["cos_incidence"], zeros],
+                           area=np.r_[area, shadowed_area[shadowed]],
+                           tilt_bin=np.r_[tilt_bin, np.nonzero(shadowed)[0]],
+                           azimuth_bin=np.r_[azimuth_bin, np.full(zeros.size, -1)],
+                           level=np.r_[level, np.full(zeros.size, -1)],
+                           visible_weight=np.r_[visible_weight, np.maximum(seen_shadowed[shadowed], 0.0)])
+
+        return self.add_exchange_fractions(columns, mu0, lit_levels, rerad)
+
+    def add_exchange_fractions(self, columns, mu0, lit_levels, rerad):
+        """
+        adds to the columns the share of their emission that reaches the sky and the share that other facets catch:
+        by tilt only, or apart for the lit and the shaded areas; lit_levels: the bins lit in each level (k, n_theta, n_phi)
+        """
+
         tilt_bin = columns["tilt_bin"]
-        columns["exchange_fraction"] = self.exchange_fraction[tilt_bin] if rerad else np.zeros(tilt_bin.size)
         columns["sky_fraction"] = self.sky_fraction[tilt_bin]
+        if self.lit_sky_fractions:
+            lit_sky_fraction, shaded_sky_fraction = self.calculate_sky_fractions_by_light(mu0, columns["level_edges"], lit_levels)
+            columns["sky_fraction"] = np.where(columns["level"] >= 0,
+                                               lit_sky_fraction[columns["level"], tilt_bin, columns["azimuth_bin"]],
+                                               shaded_sky_fraction[tilt_bin])
+        columns["exchange_fraction"] = np.clip(1.0 - columns["sky_fraction"], 0.0, 1.0) if rerad else np.zeros(tilt_bin.size)
         columns["cos_theta"] = self.cos_theta[tilt_bin]
 
         return columns
+
+    def calculate_sky_fractions_by_light(self, mu0, level_edges, lit_levels):
+        """
+        returns the sky fraction of the lit area of each level and bin (k, n_theta, n_phi) and of the shaded area of each
+        tilt (n_theta), f = (1/pi) int (n.w)+ P(w) dOmega: P is the chance that a point is seen from w, G2 / G if it is
+        lit (lit points stand high and see more sky) and what is left of Smith's G(w) if it is not; summed over all the
+        area they give 1, as by tilt
+        level_edges: lit shares G that bound the levels (k + 1); lit_levels: the bins lit in each (k, n_theta, n_phi)
+        """
+
+        # directions of the sky: zenith cosines on a panel each side of the star's, where G2 has a kink, and azimuths from the star's
+        node, node_weight = grids.make_gauss_nodes(N_LIGHT_SKY_MU)
+        edges = np.array([0.0, mu0, 1.0]) if 0.0 < mu0 < 1.0 else np.array([0.0, 1.0])
+        mu = np.concatenate([lower + (upper - lower) * node for lower, upper in zip(edges[:-1], edges[1:])])
+        mu_weight = np.concatenate([(upper - lower) * node_weight for lower, upper in zip(edges[:-1], edges[1:])])
+        azimuth_node, azimuth_weight = grids.make_gauss_nodes(N_LIGHT_SKY_AZIMUTH)
+        mu, azimuth = mu[:, None], (np.pi * azimuth_node)[None, :]
+        solid_angle = np.outer(mu_weight, 2 * np.pi * azimuth_weight)                 # both halves of the circle
+
+        # projected area seen of each half bin from each direction: lit, and in the shade
+        exit_cosine = self.calculate_exit_cosines(np.broadcast_to(mu, solid_angle.shape), np.broadcast_to(azimuth, solid_angle.shape))
+        G_view = self.calculate_masking(np.broadcast_to(mu, solid_angle.shape), exit_cosine)
+        G_both = np.array([calculate_joint_visibility(edge, G_view, np.broadcast_to(azimuth, solid_angle.shape))
+                           for edge in level_edges])
+        seen_area = 0.5 * self.bin_area[:, :, None] * np.maximum(exit_cosine, 0.0) * solid_angle[:, :, None, None, None]
+        seen_lit = np.einsum("mauvh,kma->kuv", seen_area, np.diff(G_both, axis=0)) * lit_levels
+        seen_shaded = np.einsum("mauvh,ma->uv", seen_area, G_view) - seen_lit.sum(axis=0)
+
+        # per unit area of each, over the pi that an open facet would send
+        lit_area = self.bin_area * np.diff(level_edges)[:, None, None] * lit_levels
+        shaded_area = self.tilt_area - lit_area.sum(axis=(0, 2))
+        with np.errstate(divide="ignore", invalid="ignore"):
+            lit_sky_fraction = np.where(lit_area > 0, seen_lit / (np.pi * lit_area), 0.0)
+            shaded_sky_fraction = np.where(shaded_area > MIN_SHADOWED_SHARE * self.tilt_area,
+                                           seen_shaded.sum(axis=1) / (np.pi * shaded_area), 0.0)
+
+        return np.clip(lit_sky_fraction, 0.0, 1.0), np.clip(shaded_sky_fraction, 0.0, 1.0)
 
     def calculate_exit_cosines(self, mu, azimuth):
         """
