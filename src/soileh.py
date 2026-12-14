@@ -4,7 +4,7 @@ soileh.py: 1.5D radiative-conductive model of a rough, semi-transparent regolith
 spectrum of a bare, tidally locked rocky planet, with zero-phase scattering based on the Hapke model, subsurface temperature 
 gradient, internal temperature, surface roughness, and molten patches. 
 
-See README.md for usage, parameters (PARAMS), input files, outputs and model notes. 
+See README.md for a quick start, the input files, the main parameters and the outputs.
 
 Author: Jegug Ih
 email: jih@stsci.edu
@@ -43,7 +43,10 @@ DISK_RESULTS = ("lighting", "lit_sky_fractions", "soft_shadows", "mu", "wmu", "d
 
 def run_soileh(params, response=None, verbose=True, check_response=True):
     """
-    runs soileh for params (start from dict(PARAMS, ...)) and returns the spectrum and diagnostics (keys in README.md)
+    runs soileh for params (start from dict(PARAMS, ...)) and returns a dict: lam, dlam [um]; the eclipse spectrum depth
+    = (Rp/R*)^2 Fp/F* with depth_thermal and depth_reflected, the planet's flux Fp [W m^-2 um^-1], Tb [K] and the albedos;
+    disk_points, the solved columns of each disk point; and "eclipse" and "phase_curve", the two solutions of the disk,
+    each with its own lighting and diagnostics (None if not asked for)
     response: a RegolithResponse to reuse between models with the same optics, grids and column parameters
     check_response: False accepts a response built from something else, e.g. optics that are not in a file
     """

@@ -1,7 +1,7 @@
 """
 radiative-conductive solver of one regolith column: two-stream equations with isotropic scattering, hemispheric mean 1/2,
-or with exact_angles the exact angular solution for isotropic scattering (README.md, "Two streams against exact angles")
-a fork of RegolithColumn in ../regolith_rt/examples/regolith_eclipse_example.py
+or with exact_angles the exact angular solution for isotropic scattering
+a fork of the RegolithColumn example of regolith_rt
 
 symbols: U, D upward and downward diffuse flux [W m^-2 um^-1]; E = D at the top; B Planck function [W m^-2 sr^-1 um^-1]
          S starlight at the planet [W m^-2 um^-1]; tau optical depth; T temperature [K]
@@ -68,8 +68,8 @@ def calculate_z_max_mult(omega_star, delta_star):
 
 def calculate_n_layers_needed(omega_star, delta_star, dz_top_frac, z_max_mult):
     """
-    returns the number of layers whose growth factor r satisfies r - 1 <= MAX_GROWTH_PER_ROOT sqrt(1 - max omega*):
-    bright optics need finer layers at depth
+    returns the number of layers that keeps each at most 1 + MAX_GROWTH_PER_ROOT sqrt(1 - max omega*) times as thick as
+    the one above it: bright optics need finer layers at depth
     """
 
     max_growth = MAX_GROWTH_PER_ROOT * np.sqrt(max(1 - np.max(omega_star), MIN_ONE_MINUS_OMEGA))
@@ -136,9 +136,11 @@ class ExitResponse:
 
 class RegolithResponse:
     """
-    stores the linear radiative response of a column, which depends on the optics, the grids, k_cond and the treatment of
-    angles only, so that all facets share it: the fluxes and heating per unit source, and the heating tabulated in temperature
-    exact_angles: the radiation field exact in angle instead of from the two-stream equations
+    stores the linear radiative response of a column: the fluxes and the heating per unit source, and the heating
+    tabulated in temperature; it depends on the optics, the grids, k_cond and the treatment of angles only, so all facets share it
+    lam, dlam [um]; omega_star, delta_star [um]: single-scattering albedo and extinction length (l); k_cond [W m^-1 K^-1]
+    n_layers layers thicken downward, from dz_top_frac times the smallest delta* to a depth of z_max_mult times the largest
+    n_T: temperatures in the heating table; exact_angles: the radiation exact in angle instead of two-stream
     """
 
     def __init__(self, lam, dlam, omega_star, delta_star, k_cond, n_layers=80, dz_top_frac=0.05, z_max_mult=10.0, n_T=200,
@@ -572,8 +574,8 @@ class RegolithResponse:
 
     def calculate_emergent_thermal(self, cos_incidence, B, E_thermal, E_stellar):
         """
-        returns what leaves lit columns back toward the star but for the beam, (l, n) each: the thermal intensity, emitted
-        by the layers or scattered by them, and the intensity of the pool's starlight E_stellar, which has no surge
+        returns what lit columns send back toward the star apart from the beam's light, (l, n) each: the thermal intensity,
+        emitted by the layers or scattered by them, and the intensity of the pool's starlight E_stellar, which has no surge
         """
 
         layer_weight, bottom_weight = self.calculate_exit_weights(cos_incidence)
@@ -591,9 +593,9 @@ class RegolithResponse:
 
     def calculate_emergent_beam(self, cos_incidence, B_eq, backscatter=None):
         """
-        returns what lit columns send back toward the star of the beam, whatever their temperatures, (l, n) each: the
-        intensity of its multiple scattering, and the fraction 1 - exp(-2 tau / mu_inc) of the beam's path, in and back
-        out, that the column intercepts, which its single scattering takes; B_eq: the beam's equivalent source (l, j, n)
+        returns the beam's light that lit columns send back toward the star, whatever their temperatures, (l, n) each:
+        the intensity of its multiple scattering, and the fraction 1 - exp(-2 tau / mu_inc) of its single scattering that
+        a column of finite depth keeps; B_eq: the beam's equivalent source (l, j, n)
         """
 
         layer_weight, bottom_weight = self.calculate_exit_weights(cos_incidence)

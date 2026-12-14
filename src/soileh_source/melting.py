@@ -1,5 +1,5 @@
 """
-replaces the disk points where the regolith exceeds the solidus by melt or glass (README.md, "Melt")
+replaces the disk points where the regolith exceeds the solidus by melt or glass
 the melt is a flat, opaque, isothermal dielectric with refractive index n; mu0: cosine of the stellar zenith angle
 """
 

@@ -1,4 +1,4 @@
-""" prints the summary of a run and writes its output files (formats: README.md, "Outputs") """
+""" prints the summary of a run and writes its output files """
 
 import datetime
 import hashlib

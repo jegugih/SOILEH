@@ -230,18 +230,17 @@ def observe_through_exit_nodes(exit_response, point, view_weights, emission, *, 
 def solve_disk_point(response, facet_grid, mu0, S, *, F_int=0.0, rerad=True, backscatter=None, backscatter_zero_phase=None,
                      exit_response=None, phases=None, return_intensity=True, return_albedos=False, return_contributions=False):
     """
-    solves the temperatures at one disk point and returns it as a dict: its columns (the fields of facets.FacetColumns,
-    and "columns" itself), their temperatures T (i, n), the pool's spectra, the energy balance and the convergence
-    S [W m^-2 um^-1]; F_int: internal heat flux [W m^-2]; rerad: the facets exchange light
-    backscatter, backscatter_zero_phase: corrections to the reflected light (scattering.build_backscatter_for_run), which
-    only change what the observers see
+    solves one disk point and returns it as a dict: its columns (the fields of facets.FacetColumns, and "columns"
+    itself), their temperatures T (i, n), the pool's spectra, the energy balance and the convergence
+    S: starlight at the planet [W m^-2 um^-1]; F_int: internal heat flux [W m^-2]; rerad: the facets exchange light
+    backscatter, backscatter_zero_phase: corrections to the reflected light for the observer and for zero phase
+    (scattering.build_backscatter_for_run); they change only what is seen
     exit_response: response.calculate_exit_response(observer.make_exit_nodes()), needed under a stellar disk and for phases
-    phases: the phase angles of a phase curve (phase_curve.PhaseGeometry); adds ring_flux, the thermal and the reflected
-    flux of the ring at mu0 toward each, (a, l) each
-    return_intensity: adds I_thermal and I_reflected, what the observer of the eclipse sees; False e.g. for a phase curve alone
-    return_albedos: adds the starlight reflected to the sky per unit horizontal area and, with the intensity, the
-    reflected intensity at zero phase
-    return_contributions: adds where the starlight is absorbed and which layers emit the thermal light seen (contribution.py)
+    phases: a phase_curve.PhaseGeometry; adds ring_flux, the thermal and the reflected flux of the ring at mu0 toward
+    each phase angle, (a, l) each
+    return_intensity: adds I_thermal and I_reflected (l), what the observer of the eclipse sees
+    return_albedos: adds F_reflected_to_sky (l) and, with the intensity, I_reflected_zero_phase (l)
+    return_contributions: adds where starlight is absorbed and which layers emit the thermal light seen (contribution.py)
     """
 
     n_lam = response.lam.size

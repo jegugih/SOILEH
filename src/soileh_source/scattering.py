@@ -67,7 +67,7 @@ def calculate_backward_fraction(b):
 
 
 def calculate_surge_width(porosity, Y=1.0):
-    """ returns h_S = -(3/8) Y ln(porosity) [rad] (Hapke 1986, Table I), Y: size-distribution factor (README.md) """
+    """ returns h_S = -(3/8) Y ln(porosity) [rad] (Hapke 1986, Table I), Y: size-distribution factor """
 
     porosity, Y = float(porosity), float(Y)
     if not (0.0 < porosity < 1.0 and Y > 0.0):

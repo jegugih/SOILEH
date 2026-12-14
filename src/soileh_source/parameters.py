@@ -2,7 +2,7 @@
 
 from typing import NamedTuple
 
-PARAMS = dict(                # units and meaning: README.md
+PARAMS = dict(                # units and meaning beside each
     stellar_file=None,        # col 1 wavelength [um], col 2 F_lambda at the stellar surface
     stellar_flux_scale=1e-6,  # col 2 -> W m^-2 um^-1
     optics_file=None,         # col 1 wavelength [um], col 2 omega*, col 3 delta* [um]
@@ -42,7 +42,7 @@ PARAMS = dict(                # units and meaning: README.md
     finite_star=True,         # average the surge over the stellar disk
     ld_u=0.0,                 # linear limb darkening in that average
 
-    melt_T=None,              # [K] solidus; disk points whose regolith exceeds it become melt or glass (README.md, "Melt"); None = off
+    melt_T=None,              # [K] solidus; disk points whose regolith exceeds it become melt or glass; None = off
     melt_test="column",       # what must exceed melt_T: "column" (hottest layer) or "surface" (top layer), facet-mean profile
     melt_replace=True,        # False = report the melt fractions only
     melt_n=1.6,               # refractive index of the melt or glass (Fresnel reflection and emissivity)
@@ -97,7 +97,7 @@ def check_parameter_names(params):
 
     unknown = sorted(set(params) - set(PARAMS))
     if unknown:
-        raise ValueError(f"unknown parameter(s): {', '.join(unknown)}; see PARAMS in README.md for the valid names")
+        raise ValueError(f"unknown parameter(s): {', '.join(unknown)}; see soileh.PARAMS for the valid names")
 
 
 def check_parameters(params):

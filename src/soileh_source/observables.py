@@ -82,10 +82,10 @@ def calculate_eclipse_depth(F_planet, F_star, radius_ratio_squared):
 
 def calculate_sky_albedos(disk, system, dlam):
     """
-    returns, as a dict, the spherical albedo A_s (l) and the Bond albedo A_B of a disk solution, the starlight that its
-    points reflect to the sky over the starlight that the planet catches, and starlight_caught, in units of what its
-    cross section catches from a point star: 1 for one, and under a stellar disk the sum over the day side and the
-    twilight zone, which the reflected light then counts too
+    returns, as a dict, the spherical albedo A_s (l) and the Bond albedo A_B of a disk solution: the starlight that its
+    points reflect to the sky over the starlight that the planet catches
+    starlight_caught: that catch, in units of what the planet's cross section takes from a point star: 1 for one; under
+    a stellar disk the day side and the twilight zone add up to more, and the reflected light counts both too
     """
 
     S = np.where(system.S > 0, system.S, np.nan)
@@ -106,8 +106,8 @@ def calculate_sky_albedos(disk, system, dlam):
 
 def calculate_albedos(disk, F_reflected, A_g_glint, system, dlam):
     """
-    returns the albedos (README.md, "Albedos") as a dict: geometric A_g, spherical A_s, at the observer's phase angle
-    A_obs, each per wavelength, and Bond A_B
+    returns the albedos as a dict, the first three per wavelength: A_g geometric (zero phase, with the melt's glint
+    A_g_glint), A_s spherical, A_obs = F_reflected / S at the observer's phase angle, and A_B Bond
     """
 
     S = np.where(system.S > 0, system.S, np.nan)
@@ -136,7 +136,10 @@ def summarize_disk(disk, system, dlam, *, return_albedos=False):
 
 def summarize_eclipse(params, response, disk, system, F_star, alpha):
     """
-    returns the eclipse spectrum of a disk solution and its diagnostics, as a dict (keys in README.md, "Outputs")
+    returns the eclipse spectrum of a disk solution and its diagnostics, as a dict: depth = (Rp/R*)^2 Fp/F*, the planet's
+    flux Fp [W m^-2 um^-1] and the brightness temperature Tb [K], each also for thermal light alone (_thermal; depth
+    and Fp for reflected light too); beaming, the bolometric flux over a zero-albedo bare-rock dayside's; what
+    summarize_disk returns; and, if asked for, the albedos and the contributions
     F_star: flux at the stellar surface [W m^-2 um^-1]; alpha: phase angle of the reflected light [rad]
     """
 

@@ -25,7 +25,7 @@ def convert_rms_to_total(rms):
 
 
 def convert_rms_from_total(rms_total):
-    """ converts a total-slope RMS [deg], as in labels made before 2026-11-22, to the one-directional RMS slope [deg] """
+    """ converts a total-slope RMS arctan sqrt<tan^2 theta> [deg] to the one-directional RMS slope [deg] """
 
     return np.degrees(np.arctan(np.tan(np.radians(rms_total)) / np.sqrt(2.0)))
 
@@ -112,7 +112,7 @@ class FacetColumns:
         return self.beam_cosines is not None
 
     def list_fields(self):
-        """ returns the fields that are set as a dict by name, for the disk point that run_soileh() returns """
+        """ returns the fields that are set, as a dict by name: what a disk point of run_soileh() shows of its columns """
         return {field.name: getattr(self, field.name) for field in fields(self) if getattr(self, field.name) is not None}
 
 
@@ -130,9 +130,9 @@ def pick_beams(columns):
 
 class FacetGrid:
     """
-    stores Gaussian slopes with Smith shadowing on tilt and azimuth bins
+    stores Gaussian slopes with Smith shadowing on n_theta tilt bins and n_phi azimuth bins
     rms: one-directional RMS slope [deg]; tan(theta) is Rayleigh-distributed with scale tan(rms), theta: facet tilt
-    lit_sky_fractions: the lit and the shaded areas see their own shares of the sky
+    n_sky: Gauss nodes of the sky fractions; lit_sky_fractions: the lit and the shaded areas see their own shares of the sky
     disk_sources: the stellar disk for soft shadows (stellar_disk.make_disk_sources); None is a point star
     """
 
@@ -177,11 +177,10 @@ class FacetGrid:
 
     def build_columns(self, mu0, *, rerad=True, keep_shaded=None):
         """
-        builds the columns of one disk point with stellar zenith cosine mu0, as FacetColumns: one lit column per
-        star-facing bin and the shadowed area of each tilt bin; mu0 <= 0 is the night side, all of it shadowed
+        builds the FacetColumns of one disk point with stellar zenith cosine mu0: one lit column per star-facing bin, in
+        one level from 0 to Smith's lit share G, and the shadowed area of each tilt bin; mu0 <= 0 is the night side, all shadowed
         rerad: the facets exchange light; keep_shaded: the shadowed area gets its columns, by default with rerad only,
         since without exchange nothing heats it but the interior
-        level_edges: Smith's lit share of the star-facing area, as the edges [0, G] of the one level of lit columns
         """
 
         keep_shaded = rerad if keep_shaded is None else keep_shaded
@@ -213,14 +212,13 @@ class FacetGrid:
 
     def build_soft_columns(self, mu0, *, rerad=True, keep_shaded=True):
         """
-        builds the columns of one disk point under the stellar disk, whose center stands at zenith cosine mu0 (down to
-        -sin(theta_star), the twilight): FacetColumns as build_columns, but each source of the disk casts its own shadows
-        the lit area of a bin is split into N_SHADOW_LEVELS: Smith's lit share G rises with a source's elevation, and a
-        point that a low source lights is lit by the higher ones too, so the level between two values of G gets the
-        light of the sources above it only; the lowest level sees the whole disk and the higher ones are penumbra
-        each lit column has beams, one per source and half bin: beam_cosines and beam_weights (n_lit, 2 n_sources), its
-        irradiance being S sum(beam_weights beam_cosines) = S cos_incidence; the observer of the eclipse looks from the
-        disk's center and sees the levels below G there
+        builds the FacetColumns of one disk point under the stellar disk, whose center stands at zenith cosine mu0 (down
+        to -sin(theta_star), the twilight): as build_columns, but each source of the disk casts its own shadows
+        Smith's lit share G rises with a source's elevation, and what a low source lights the higher ones light too: the
+        lit area of a bin is split into N_SHADOW_LEVELS between values of G, each lit by the sources above it only; the
+        lowest level sees the whole disk and the higher ones are penumbra
+        each lit column has one beam per source and half bin, with S sum(beam_weights beam_cosines) = S cos_incidence
+        the observer of the eclipse, in line with the disk's center, sees the levels below G there
         """
 
         # zenith cosine and lit share of every source, and its incidence cosine on every half bin
@@ -315,9 +313,9 @@ class FacetGrid:
     def calculate_sky_fractions_by_light(self, mu0, level_edges, lit_levels):
         """
         returns the sky fraction of the lit area of each level and bin (k, n_theta, n_phi) and of the shaded area of each
-        tilt (n_theta), f = (1/pi) int (n.w)+ P(w) dOmega: P is the chance that a point is seen from w, G2 / G if it is
-        lit (lit points stand high and see more sky) and what is left of Smith's G(w) if it is not; summed over all the
-        area they give 1, as by tilt
+        tilt (n_theta): f = (1/pi) int (n.w)+ P(w) dOmega, P the chance that a point is seen from direction w: G2 / G
+        if it is lit (lit points stand high and see more sky), what is left of Smith's G(w) if it is not; summed over
+        all the area the fractions give 1, as those by tilt do
         level_edges: lit shares G that bound the levels (k + 1); lit_levels: the bins lit in each (k, n_theta, n_phi)
         """
 

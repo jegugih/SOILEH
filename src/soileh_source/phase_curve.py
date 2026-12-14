@@ -101,7 +101,9 @@ def calculate_night_flux(response, exit_response, facet_grid, night_point, alpha
 # ---------------------------------------------------------------- the phase curve
 def calculate_phase_curve(params, response, disk, system, F_star, phases, *, exit_response, theta_star):
     """
-    calculates the planet's flux toward the observer at each of params["phase_curve_angles"], as a dict (README.md, "Phase curves")
+    calculates the planet's flux toward the observer at each of params["phase_curve_angles"], as a dict: phase_angle
+    [deg] (a); Fp [W m^-2 um^-1] and flux_ratio = (Rp/R*)^2 Fp/F*, each also _thermal and _reflected, (a, l); glint,
+    where the melt's mirror reflection is seen (a); night_side, whether internal heat lights the night side
     disk: the disk points to look at (disk.DiskSolution), solved with phases, which is prepare_phases of the same params
     system: the starlight and the internal heat (observables.PlanetSystem); F_star: flux at the stellar surface [W m^-2 um^-1]
     exit_response: response.calculate_exit_response(observer.make_exit_nodes()); theta_star: angular radius of the star [rad]

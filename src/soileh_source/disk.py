@@ -22,6 +22,7 @@ N_TWILIGHT_RINGS = 4            # Gauss rings in mu0 across the twilight zone of
 class DiskSolution:
     """
     the disk points solved for one lighting, as the eclipse spectrum or the phase curve looks at them
+    lighting, facet_grid: the parameters.Lighting and the facets.FacetGrid of the solve
     mu, mu_weight: Gauss nodes in mu0 on the day side and their weights; points: the solved point at each (regolith or melt)
     melt: the diagnostics of the melt step, None without one; solve_regolith(mu0): solves one more point of regolith
     twilight_mu, twilight_weight, twilight_points: the rings past the terminator that a stellar disk still lights
