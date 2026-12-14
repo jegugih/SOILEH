@@ -41,7 +41,7 @@ def make_backscatter_header(params, out):
     return (f"; phase_b = {backscatter['b']:g}, phase_c = {backscatter['c']:.5f}, {amplitude}, {width}, "
             f"shoe_conserve = {backscatter['surge_gain_table'] is not None}, "
             f"cboe_B0 = {backscatter['B_C0']:g}, cboe_h = {cboe_h}, "
-            f"phase_angle = {np.degrees(out['alpha']):.4f} deg, star radius = {np.degrees(out['theta_star']):.4f} deg, "
+            f"eclipse_phase_angle = {np.degrees(out['alpha']):.4f} deg, star radius = {np.degrees(out['theta_star']):.4f} deg, "
             f"finite_star = {params['finite_star']}, ld_u = {params['ld_u']:g}; "
             f"<p (1 + B_S0 B_S)> = {np.min(single_scattering):.5f}-{np.max(single_scattering):.5f}")
 

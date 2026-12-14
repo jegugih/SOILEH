@@ -78,7 +78,7 @@ def run_soileh(params, response=None, verbose=True, check_response=True):
 
         # the same disk points seen from each phase angle of a phase curve
         observed_phases = None
-        if params["phase_angles"] is not None:
+        if params["phase_curve_angles"] is not None:
             observed_phases = phase_curve.calculate_phase_curve(params, response, facet_grid, mu, mu_weight, disk_points, melt,
                                                                 system, F_star, backscatter, theta_star, solve_regolith,
                                                                 threads.map)

@@ -30,8 +30,8 @@ PARAMS = dict(                # units and meaning: README.md
     shoe_conserve=True,       # surge redistributes single scattering (energy conserved); False = additive
     cboe_B0=0.0,              # coherent-backscatter amplitude
     cboe_h=None,              # [rad]; None = lambda omega* / (4 pi delta*)
-    phase_angle=None,         # [deg]; None = first contact
-    phase_angles=None,        # [deg] phase curve: the planet's flux at each of these phase angles, observer geometry in full; None = off
+    eclipse_phase_angle=None, # [deg] phase angle of the eclipse spectrum's reflected light; None = first contact
+    phase_curve_angles=None,  # [deg] phase curve: the planet's flux at each of these phase angles, observer geometry in full; None = off
     finite_star=True,         # average the surge over the stellar disk
     ld_u=0.0,                 # linear limb darkening in that average
 

@@ -224,14 +224,14 @@ def calculate_night_flux(response, exit_response, facet_grid, night_point, alpha
 def calculate_phase_curve(params, response, facet_grid, mu, mu_weight, disk_points, melt, system, F_star, backscatter, theta_star,
                           solve_regolith, map_points=map):
     """
-    calculates the planet's flux toward the observer at each of params["phase_angles"], as a dict (README.md, "Phase curves")
+    calculates the planet's flux toward the observer at each of params["phase_curve_angles"], as a dict (README.md, "Phase curves")
     mu, mu_weight, disk_points, melt: as solved for the eclipse; F_star: flux at the stellar surface [W m^-2 um^-1]
     solve_regolith(mu0): solves a disk point, here the night side if heated; map_points: e.g. the map of a thread pool
     """
 
-    alpha = np.radians(np.atleast_1d(np.asarray(params["phase_angles"], dtype=float)))
+    alpha = np.radians(np.atleast_1d(np.asarray(params["phase_curve_angles"], dtype=float)))
     if not np.all((alpha >= 0) & (alpha <= np.pi)):
-        raise ValueError(f"phase_angles must lie within 0-180 deg, not {params['phase_angles']}")
+        raise ValueError(f"phase_curve_angles must lie within 0-180 deg, not {params['phase_curve_angles']}")
     lam, S = response.lam, system["S"]
 
     # what a column sends along the exit nodes per unit source, and the phase function and surges at each phase angle

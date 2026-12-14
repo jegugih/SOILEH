@@ -190,10 +190,10 @@ def calculate_eclipse_geometry(params):
 
     R_star, R_planet, a = params["Rstar"] * pc.R_SUN, params["Rp"] * pc.R_EARTH, params["a"] * pc.AU
 
-    if params["phase_angle"] is None:
+    if params["eclipse_phase_angle"] is None:
         alpha = np.arcsin(min((R_star + R_planet) / a, 1.0))
     else:
-        alpha = np.radians(float(params["phase_angle"]))
+        alpha = np.radians(float(params["eclipse_phase_angle"]))
 
     return alpha, np.arcsin(R_star / a)
 
@@ -283,7 +283,7 @@ def build_backscatter_for_run(params, lam, omega_star, delta_star, alpha, theta_
     backscatter = build_backscatter(params, lam, omega_star, delta_star, alpha, theta_star)
     backscatter_zero_phase = None
     if params["return_albedos"]:
-        params_zero_phase = dict(params, phase_angle=0.0, finite_star=False)
+        params_zero_phase = dict(params, eclipse_phase_angle=0.0, finite_star=False)
         backscatter_zero_phase = build_backscatter(params_zero_phase, lam, omega_star, delta_star, 0.0, theta_star)
 
     return backscatter, backscatter_zero_phase
