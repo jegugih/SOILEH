@@ -22,7 +22,7 @@ from soileh_source import disk
 from soileh_source import disk_point
 from soileh_source import facets
 from soileh_source import grids
-from soileh_source import hot_surface
+from soileh_source import sinter_melt
 from soileh_source import observables
 from soileh_source import observer
 from soileh_source import phase_curve

@@ -11,7 +11,7 @@ import numpy as np
 from soileh_source import disk_point
 from soileh_source import facets
 from soileh_source import grids
-from soileh_source import hot_surface
+from soileh_source import sinter_melt
 from soileh_source import stellar_disk
 from soileh_source.parameters import Lighting
 
@@ -43,7 +43,7 @@ class DiskSolution:
     lighting, facet_grid: the parameters.Lighting and the facets.FacetGrid of the loose regolith
     mu, mu_weight: Gauss nodes in mu0 on the day side and their weights; points: the solved point at each (regolith,
     sintered rock or melt)
-    sinter, melt: the diagnostics of the sintering and of the melt (hot_surface.replace_hot_surface), None without one
+    sinter, melt: the diagnostics of the sintering and of the melt (sinter_melt.replace_hot_surface), None without one
     solve_regolith(mu0): solves one more point of loose regolith
     twilight_mu, twilight_weight, twilight_points: the rings past the terminator that a stellar disk still lights
     """
@@ -106,7 +106,7 @@ def solve_disk(params, regolith, system, lighting, *, theta_star, sintered=None,
     points = list(map_points(solve_regolith, mu))
     sinter, melt = None, None
     if params["sinter_T"] is not None or params["melt_T"] is not None:
-        mu, mu_weight, points, sinter, melt = hot_surface.replace_hot_surface(
+        mu, mu_weight, points, sinter, melt = sinter_melt.replace_hot_surface(
             params, regolith.response, mu, mu_weight, points, solve_regolith, solve_sintered, S=system.S, F_int=system.F_int,
             map_points=map_points)
     solution = DiskSolution(lighting=lighting, facet_grid=facet_grid, solve_regolith=solve_regolith, mu=mu, mu_weight=mu_weight,

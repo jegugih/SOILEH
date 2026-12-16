@@ -12,7 +12,7 @@ from typing import Optional
 import numpy as np
 
 from soileh_source import grids
-from soileh_source import hot_surface
+from soileh_source import sinter_melt
 from soileh_source import observables
 from soileh_source import observer
 from soileh_source import planck
@@ -72,7 +72,7 @@ def calculate_melt_ring_flux(point, mu0, alpha, n, lam):
     """ returns the thermal flux toward the observer of a ring of melt at mu0, (a, l): emissivity 1 - R(mu) """
 
     mu, _, ring_weight = make_ring_nodes(mu0, alpha)
-    emission = np.sum(ring_weight * mu * (1.0 - hot_surface.calculate_fresnel_reflectance(mu, n)), axis=1)
+    emission = np.sum(ring_weight * mu * (1.0 - sinter_melt.calculate_fresnel_reflectance(mu, n)), axis=1)
 
     return np.outer(emission, planck.calculate_planck(lam, np.array(point["T"][0, 0])))
 
@@ -143,7 +143,7 @@ def calculate_phase_curve(params, response, disk, system, F_star, phases, *, exi
     glint = np.zeros(alpha.size, dtype=bool)
     if replaced.any():
         glint = np.cos(alpha / 2) >= melt["mu_edge"]
-        reflectance = hot_surface.calculate_fresnel_reflectance(np.cos(alpha / 2), melt["n"])
+        reflectance = sinter_melt.calculate_fresnel_reflectance(np.cos(alpha / 2), melt["n"])
         F_reflected = F_reflected + np.where(glint, reflectance, 0.0)[:, None] / 4 * S[None, :]
 
     # collect the results

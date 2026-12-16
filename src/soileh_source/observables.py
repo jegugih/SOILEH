@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from soileh_source import contribution
-from soileh_source import hot_surface
+from soileh_source import sinter_melt
 from soileh_source import phys_const as pc
 from soileh_source import planck
 
@@ -64,10 +64,10 @@ def calculate_planet_flux(mu, mu_weight, disk_points, melt, alpha, S):
     # a mirror sphere reflects R(alpha/2) / 4 of S, from the point halfway between star and observer, if melt covers that point
     melt["glint"] = bool(np.cos(alpha / 2) >= melt["mu_edge"])
     if melt["glint"]:
-        F_reflected = F_reflected + float(hot_surface.calculate_fresnel_reflectance(np.cos(alpha / 2), melt["n"])) / 4 * S
+        F_reflected = F_reflected + float(sinter_melt.calculate_fresnel_reflectance(np.cos(alpha / 2), melt["n"])) / 4 * S
 
     # at zero phase that is the substellar point, which is always melt
-    A_g_glint = float(hot_surface.calculate_fresnel_reflectance(1.0, melt["n"])) / 4
+    A_g_glint = float(sinter_melt.calculate_fresnel_reflectance(1.0, melt["n"])) / 4
 
     return F_thermal, F_reflected, A_g_glint
 
