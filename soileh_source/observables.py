@@ -158,8 +158,9 @@ def summarize_eclipse(params, response, disk, system, F_star, alpha):
                    beaming_thermal=np.sum(F_thermal * dlam) / (2.0 / 3.0 * system.S_bol + system.F_int),
                    beaming=np.sum(F_planet * dlam) / (2.0 / 3.0 * system.S_bol + system.F_int), contributions=None)
     if params["return_contributions"]:
-        summary["contributions"] = contribution.calculate_disk_contributions(disk.mu, disk.mu_weight, disk.points, response.z_int,
-                                                                             F_thermal)
+        summary["contributions"] = contribution.calculate_disk_contributions(
+            disk.mu, disk.mu_weight, disk.points, response.z_int, F_thermal, twilight_weight=disk.twilight_weight,
+            twilight_points=disk.twilight_points)
     if params["return_albedos"]:
         summary.update(calculate_albedos(disk, F_reflected, A_g_glint, system, dlam))
 

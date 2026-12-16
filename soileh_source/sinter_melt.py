@@ -206,11 +206,12 @@ def examine_surface(mu, points, solve_surface, T_threshold, test, name):
     looks for the cap where a surface exceeds a threshold, and returns what the diagnostics keep of it, as a dict: the
     mu0 tested, the nodes and the substellar point, the top and the hottest temperature of the facet-mean profile at
     each, and solve_tested_temperature(mu0) for more
-    solve_surface(mu0): solves a disk point of the surface; test: "column" or "surface"; name: of the threshold, to warn
+    solve_surface(mu0, observed=False): solves a disk point of the surface for its temperatures alone
+    test: "column" or "surface"; name: of the threshold, to warn
     """
 
     mu_tested = np.r_[mu, 1.0]
-    profiles = [calculate_mean_profile(point) for point in list(points) + [solve_surface(1.0)]]
+    profiles = [calculate_mean_profile(point) for point in list(points) + [solve_surface(1.0, observed=False)]]
     T_surface = np.array([profile[0] for profile in profiles])
     T_hottest = np.array([profile.max() for profile in profiles])
     T_tested = T_hottest if test == "column" else T_surface
@@ -222,7 +223,7 @@ def examine_surface(mu, points, solve_surface, T_threshold, test, name):
 
     def solve_tested_temperature(mu0):
         """ returns the temperature that the test looks at, for a fresh solve of the surface at mu0 """
-        return pick_tested_temperature(calculate_mean_profile(solve_surface(mu0)), test)
+        return pick_tested_temperature(calculate_mean_profile(solve_surface(mu0, observed=False)), test)
 
     return dict(mu=mu_tested, T_surface=T_surface, T_hottest=T_hottest, T_tested=T_tested,
                 solve_tested_temperature=solve_tested_temperature)
@@ -234,7 +235,8 @@ def replace_hot_surface(params, response, mu, mu_weight, disk_points, solve_rego
     """
     replaces the caps around the substellar point where the regolith is too hot: sintered rock where the loose regolith
     exceeds sinter_T, and melt where the surface there, rock or regolith, exceeds melt_T
-    solve_regolith(mu0), solve_sintered(mu0): solve a disk point of the loose regolith and of the rock
+    solve_regolith(mu0, observed=True), solve_sintered(mu0, observed=True): solve a disk point of the loose regolith and of
+    the rock; observed=False leaves out what the observers need, for the points that only their temperatures are wanted of
     returns the new nodes, weights and disk points, and the diagnostics of the sintering and of the melt (None if off)
     map_points: applies a function to several mu0 in order, e.g. the map of a thread pool
     """
@@ -251,20 +253,27 @@ def replace_hot_surface(params, response, mu, mu_weight, disk_points, solve_rego
                       T_regolith_surface=tested["T_surface"], T_regolith_max=tested["T_hottest"])
     has_rock = mu_sinter < 1.0
 
-    # the rock on its own nodes, which the melt is tested on
-    rock_points = []
-    if has_rock:
-        rock_mu = mu_sinter + (1.0 - mu_sinter) * gauss_node
-        rock_points = list(map_points(solve_sintered, rock_mu))
-
     # melt: tested on the surface as it is under the star, rock if any of it sintered
+    rock_points = None
     if params["melt_T"] is not None:
         T_solidus, n, test = params["melt_T"], params["melt_n"], params["melt_test"]
-        if has_rock:
+
+        # the loose regolith melts before it sinters if a deeper layer is past the solidus where its top is about to weld;
+        # the other pairs of tests can't do that, since sinter_T < melt_T
+        melts_loose = False
+        if has_rock and mu_sinter > 0.0 and params["sinter_test"] == "surface" and test == "column":
+            profile = calculate_mean_profile(solve_regolith(mu_sinter, observed=False))
+            melts_loose = bool(pick_tested_temperature(profile, test) > T_solidus)
+
+        # the rock on its own nodes, or the loose regolith on the nodes of the disk
+        tested_rock = has_rock and not melts_loose
+        if tested_rock:
+            rock_mu = mu_sinter + (1.0 - mu_sinter) * gauss_node
+            rock_points = list(map_points(solve_sintered, rock_mu))
             tested = examine_surface(rock_mu, rock_points, solve_sintered, T_solidus, test, "melt")
         else:
             tested = examine_surface(mu, disk_points, solve_regolith, T_solidus, test, "melt")
-        mu_start = mu_sinter if has_rock else 0.0
+        mu_start = mu_sinter if tested_rock else 0.0
         mu_edge = find_hot_edge(tested["mu"], tested["T_tested"], T_solidus, tested["solve_tested_temperature"], mu_start)
         if bool(params["melt_replace"]) and mu_edge < 1.0:
             mu_melt = mu_edge
@@ -276,8 +285,10 @@ def replace_hot_surface(params, response, mu, mu_weight, disk_points, solve_rego
     if has_rock or is_replaced:
         mu, mu_weight, zone = make_zone_nodes([0.0, min(mu_sinter, mu_melt), mu_melt, 1.0], n_mu)
         regolith_points = map_points(solve_regolith, mu[zone == REGOLITH])
-        if is_replaced or not has_rock:
-            rock_points = list(map_points(solve_sintered, mu[zone == ROCK])) if has_rock else []
+
+        # the rock tested for melt is on the nodes of its zone already, unless melt has taken part of it
+        if rock_points is None or is_replaced:
+            rock_points = list(map_points(solve_sintered, mu[zone == ROCK]))
         rock_points = iter(rock_points)
         disk_points = [solve_melt_point(response, mu0, S, F_int, params["melt_n"], return_albedos=params["return_albedos"])
                        if kind == MELT else next(rock_points) if kind == ROCK else next(regolith_points)
@@ -292,12 +303,17 @@ def replace_hot_surface(params, response, mu, mu_weight, disk_points, solve_rego
             """ returns the temperature of melt at mu0 """
             return calculate_melt_temperature(response.lam, response.dlam, mu0, S, F_int, n)
 
+        # the share above the solidus by each test: from the edge found for the test in use, and for the other from the
+        # temperatures at the nodes, an estimate
+        f_above = dict(surface=1.0 - find_crossing(tested["mu"], tested["T_surface"], T_solidus, mu_start),
+                       column=1.0 - find_crossing(tested["mu"], tested["T_hottest"], T_solidus, mu_start))
+        f_above[test] = 1.0 - mu_edge
+
         replaced = zone == MELT
         mu_liquid = find_liquid_edge(mu_edge, T_solidus, calculate_temperature) if is_replaced else 1.0
-        melt = dict(T_solidus=T_solidus, n=n, test=test, mu=tested["mu"], T_regolith_surface=tested["T_surface"],
-                    T_regolith_max=tested["T_hottest"],
-                    f_surface=1.0 - find_crossing(tested["mu"], tested["T_surface"], T_solidus, mu_start),
-                    f_column=1.0 - find_crossing(tested["mu"], tested["T_hottest"], T_solidus, mu_start),
+        melt = dict(T_solidus=T_solidus, n=n, test=test, tested_rock=tested_rock, mu=tested["mu"],
+                    T_regolith_surface=tested["T_surface"], T_regolith_max=tested["T_hottest"],
+                    f_surface=f_above["surface"], f_column=f_above["column"],
                     mu_edge=mu_edge, replaced=replaced, liquid=replaced & (mu >= mu_liquid),
                     T_melt=np.array([point["T"][0, 0] if melted else np.nan for point, melted in zip(disk_points, replaced)]),
                     f_replaced=1.0 - mu_edge if is_replaced else 0.0, f_liquid=1.0 - mu_liquid if is_replaced else 0.0)

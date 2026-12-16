@@ -46,6 +46,11 @@ The shadow-hiding surge is normalized (`shoe_conserve = True`, the default) and 
 - **Thin crescents.** The disk is sampled at `n_mu` Gauss nodes in μ0, which miss a crescent thinner than their spacing
   near the terminator. With `n_mu = 7` on a smooth surface under a point star, the phase curve is off by −3% at 150°, +4%
   at 170°, +18% at 175°, and is zero at 179°. Raise `n_mu` for phase angles beyond about 150°.
+- **Stellar disk and twilight zone.** With `soft_shadows`, the star is 2 × 3 sources and the twilight zone past the
+  terminator is 4 rings, whatever `n_mu` is. For a star of angular radius 11° and a smooth surface, the thermal light
+  against 16 × 24 sources and 24 rings is within 0.1% up to a phase angle of 90°, −0.6% at 150°, −2% at 170° and +5% at
+  180° (0.02 ppm at 15 µm). The numbers are `N_DISK_RADII` and `N_DISK_ANGLES` in `stellar_disk.py` and
+  `N_TWILIGHT_RINGS` in `disk.py`, not parameters.
 - **Stellar spectrum.** The spectrum is taken as constant within each interval of the stellar file, at the mean of its two
   ends. The total is conserved. Where the file is no finer than the wavelength grid, single bins differ from a linear
   interpolation by 0.1% typically and up to 1% at 1–18 µm, and by more in the narrow lines of the blue. Sums over bands of

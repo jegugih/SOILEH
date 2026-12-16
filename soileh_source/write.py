@@ -313,6 +313,11 @@ def describe_solution(solution):
     energy_ratio = solution["energy_ratio"]
     sinter, melt = solution["sinter"], solution["melt"]
 
+    # every point that was solved for it: the day side, the twilight zone, and for a phase curve the night side
+    points = solution["disk_points"] + solution["twilight_points"]
+    if solution.get("night_point") is not None:
+        points = points + [solution["night_point"]]
+
     return dict(lighting=solution["lighting"], n_disk_points=len(solution["disk_points"]),
                 n_twilight_rings=len(solution["twilight_points"]), starlight_caught=solution.get("starlight_caught"),
                 A_B=solution.get("A_B"), energy_ratio=[np.nanmin(energy_ratio), np.nanmax(energy_ratio)],
@@ -321,7 +326,7 @@ def describe_solution(solution):
                                                         f_sintered=sinter["f_sintered"]),
                 melt=None if melt is None else dict(summary=make_melt_summary(melt), mu_edge=melt["mu_edge"],
                                                     f_replaced=melt["f_replaced"], f_liquid=melt["f_liquid"]),
-                convergence=describe_convergence(solution["disk_points"] + solution["twilight_points"]))
+                convergence=describe_convergence(points))
 
 
 def make_metadata(params, out):

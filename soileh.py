@@ -51,21 +51,33 @@ def run_soileh(params, response=None, verbose=True, check_response=True, sintere
     each with its own lighting and diagnostics (None if not asked for)
     response: a RegolithResponse to reuse between models with the same optics, grids and column parameters; build it from
     the optics after weathering (weathering.weather_optics)
-    check_response: False accepts a response built from something else, e.g. optics that are not in a file
+    check_response: False accepts a response built from something else, e.g. optics that are not in a file; the optics
+    that it was built from then stand for those of optics_file and its weathering everywhere, also in what the observer sees
     sintered_response: with sinter_T, a RegolithResponse of the sintered rock to reuse, built for list_sintered_parameters(params)
     """
 
     check_parameters(params)
-    if params["strict"]:
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", column.ConvergenceWarning)
-            return run_soileh(dict(params, strict=False), response, verbose, check_response, sintered_response)
+    if not params["strict"]:
+        return solve_planet(params, response, verbose, check_response, sintered_response)
 
-    # read the star and the regolith optics onto the wavelength grid [um], then weather the regolith
+    # strict: a solve that doesn't converge is an error
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", column.ConvergenceWarning)
+        return solve_planet(params, response, verbose, check_response, sintered_response)
+
+
+def solve_planet(params, response, verbose, check_response, sintered_response):
+    """ runs soileh for parameters that have passed their check; arguments and results as run_soileh """
+
+    # read the star and the regolith optics onto the wavelength grid [um], then weather the regolith; a response that is
+    # not to be checked brings its own optics
     lam, dlam, lam_edges = grids.make_wavelength_grid(params)
     F_star = read.read_stellar_flux(params["stellar_file"], lam_edges, params["stellar_flux_scale"])
-    omega_star, delta_star = read.read_regolith_optics(params["optics_file"], lam)
-    omega_star, delta_star = weathering.weather_optics(params, lam, omega_star, delta_star)
+    if response is not None and not check_response:
+        omega_star, delta_star = response.omega_star, response.delta_star
+    else:
+        omega_star, delta_star = read.read_regolith_optics(params["optics_file"], lam)
+        omega_star, delta_star = weathering.weather_optics(params, lam, omega_star, delta_star)
 
     # build what all disk points share: the column response and the corrections to the reflected light
     if response is None:
@@ -144,11 +156,14 @@ def build_sintered_surface(params, lam, dlam, alpha, theta_star, sintered_respon
     """
     builds the rock that the regolith sinters into, as a disk.RegolithSurface: its response from sinter_optics_file and
     sinter_k_cond, or sintered_response after a check, its corrections to the reflected light at the eclipse and at the
-    phase angles, and its roughness
+    phase angles, and its roughness; a sintered_response that is not to be checked brings its own optics
     """
 
     rock = list_sintered_parameters(params)
-    omega_star, delta_star = read.read_regolith_optics(rock["optics_file"], lam)
+    if sintered_response is not None and not check_response:
+        omega_star, delta_star = sintered_response.omega_star, sintered_response.delta_star
+    else:
+        omega_star, delta_star = read.read_regolith_optics(rock["optics_file"], lam)
     if sintered_response is None:
         sintered_response = column.build_regolith_response(rock, lam, dlam, omega_star, delta_star)
     elif check_response:

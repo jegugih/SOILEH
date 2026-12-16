@@ -55,15 +55,24 @@ class DepthWarning(UserWarning):
     """ warns of a depth grid that is too shallow or too coarse for the optics """
 
 
-def calculate_z_max_mult(omega_star, delta_star):
+def calculate_diffuse_depth(omega_star, delta_star):
     """
-    returns the column depth, in units of the largest delta*, that is thick to diffuse light at every wavelength:
-    DEPTH_MARGIN diffusion lengths delta* / (2 sqrt(1 - omega*)), and at least AUTO_Z_MAX_MULT_MIN
+    returns the column depth, in units of the largest delta*, that diffuse light needs at the wavelength where it reaches
+    deepest: DEPTH_MARGIN diffusion lengths delta* / (2 sqrt(1 - omega*))
     """
 
     diffusion_length = delta_star / (2 * np.sqrt(np.clip(1 - omega_star, MIN_ONE_MINUS_OMEGA, None)))
 
-    return float(max(AUTO_Z_MAX_MULT_MIN, DEPTH_MARGIN * diffusion_length.max() / delta_star.max()))
+    return float(DEPTH_MARGIN * diffusion_length.max() / delta_star.max())
+
+
+def calculate_z_max_mult(omega_star, delta_star):
+    """
+    returns the column depth, in units of the largest delta*, that z_max_mult = None picks: thick to diffuse light at
+    every wavelength (calculate_diffuse_depth), and at least AUTO_Z_MAX_MULT_MIN
+    """
+
+    return float(max(AUTO_Z_MAX_MULT_MIN, calculate_diffuse_depth(omega_star, delta_star)))
 
 
 def calculate_n_layers_needed(omega_star, delta_star, dz_top_frac, z_max_mult):
@@ -150,8 +159,9 @@ class RegolithResponse:
         self.lam, self.dlam, self.n_layers = lam, dlam, int(n_layers)    # [um], [um]
         self.exact_angles = bool(exact_angles)
 
-        # what the response is built from, for check_response
-        self.delta_star, self.k_cond = np.array(delta_star, dtype=float), float(k_cond)
+        # what the response is built from, for check_response and for a run that takes its optics from the response
+        self.omega_star, self.delta_star = np.array(omega_star, dtype=float), np.array(delta_star, dtype=float)
+        self.k_cond = float(k_cond)
         self.dz_top_frac, self.z_max_mult = float(dz_top_frac), float(z_max_mult)
 
         self.build_depth_grid(delta_star, dz_top_frac, z_max_mult)
@@ -195,12 +205,12 @@ class RegolithResponse:
         direct beam, or if its layers are too coarse; keeps the number of layers needed and the beam's leak
         """
 
-        needed = calculate_z_max_mult(self.omega, self.delta_star)
-        if self.z_max_mult < needed and needed > AUTO_Z_MAX_MULT_MIN:
+        needed = calculate_diffuse_depth(self.omega, self.delta_star)
+        if self.z_max_mult < needed:
             diffusion_length = self.delta_star / (2 * np.sqrt(np.clip(self.one_minus_omega, MIN_ONE_MINUS_OMEGA, None)))
             warnings.warn(f"column depth z_max_mult = {self.z_max_mult:g} is shallow for these optics: diffuse light needs "
-                          f"{needed:.0f}; z_max_mult = None picks that (set by {self.lam[np.argmax(diffusion_length)]:.3g} um)",
-                          DepthWarning)
+                          f"{needed:.3g} (set by {self.lam[np.argmax(diffusion_length)]:.3g} um); z_max_mult = None picks "
+                          "a depth that is enough", DepthWarning)
 
         # share of a vertical beam that leaves through the bottom, where the column is thinnest
         thinnest = np.argmin(self.tau_int[:, -1])

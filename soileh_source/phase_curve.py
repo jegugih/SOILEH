@@ -107,7 +107,8 @@ def calculate_phase_curve(params, response, disk, system, F_star, phases, *, exi
     """
     calculates the planet's flux toward the observer at each of params["phase_curve_angles"], as a dict: phase_angle
     [deg] (a); Fp [W m^-2 um^-1] and flux_ratio = (Rp/R*)^2 Fp/F*, each also _thermal and _reflected, (a, l); glint,
-    where the melt's mirror reflection is seen (a); night_side, whether internal heat lights the night side
+    where the melt's mirror reflection is seen (a); night_side, whether internal heat lights the night side, and
+    night_point, its one solved point (None if dark)
     disk: the disk points to look at (disk.DiskSolution), solved with phases, which is prepare_phases of the same params
     system: the starlight and the internal heat (observables.PlanetSystem); F_star: flux at the stellar surface [W m^-2 um^-1]
     exit_response: response.calculate_exit_response(observer.make_exit_nodes()); theta_star: angular radius of the star [rad]
@@ -139,8 +140,9 @@ def calculate_phase_curve(params, response, disk, system, F_star, phases, *, exi
 
     # the night side, if heated from below; without internal heat it is dark
     has_night_side = bool(system.F_int > 0)
+    night_point = disk.solve_regolith(night_mu0) if has_night_side else None
     if has_night_side:
-        F_thermal = F_thermal + calculate_night_flux(response, exit_response, facet_grid, disk.solve_regolith(night_mu0), alpha,
+        F_thermal = F_thermal + calculate_night_flux(response, exit_response, facet_grid, night_point, alpha,
                                                      n_mu=params["n_mu"], night_edge=night_edge)
 
     # the melt's glint: a mirror sphere reflects R(alpha/2) / 4 of S, if melt covers the point halfway between star and observer
@@ -157,4 +159,4 @@ def calculate_phase_curve(params, response, disk, system, F_star, phases, *, exi
 
     return dict(phase_angle=np.degrees(alpha), Fp=F_planet, Fp_thermal=F_thermal, Fp_reflected=F_reflected, flux_ratio=flux_ratio,
                 flux_ratio_thermal=flux_ratio_thermal, flux_ratio_reflected=flux_ratio_reflected, glint=glint,
-                night_side=has_night_side)
+                night_side=has_night_side, night_point=night_point)

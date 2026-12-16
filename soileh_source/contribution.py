@@ -64,10 +64,11 @@ def find_contribution_depths(z_int, contribution):
     return np.where(total > 0, np.stack(depths, axis=-1), np.nan)
 
 
-def calculate_disk_contributions(mu, mu_weight, disk_points, z_int, F_thermal):
+def calculate_disk_contributions(mu, mu_weight, disk_points, z_int, F_thermal, *, twilight_weight=(), twilight_points=()):
     """
     sums the contributions over the disk, as a dict:
-        heating             starlight absorbed in each layer per unit area of the planet's disk [W m^-2], (i)
+        heating             starlight absorbed in each layer per unit area of the planet's disk [W m^-2], (i); with the
+                            twilight zone of a stellar disk, which the observer of the eclipse doesn't see
         emission            thermal flux toward the observer from each layer [W m^-2 um^-1], (l, i)
         emission_other      the rest of F_thermal: light of other facets scattered by the columns, and melt (l)
         emission_pool, emission_melt        those two, each summed over the disk on its own (l)
@@ -91,6 +92,10 @@ def calculate_disk_contributions(mu, mu_weight, disk_points, z_int, F_thermal):
             emission_melt += 2 * np.pi * weight * mu0 * point["I_thermal"]
             absorbed = np.sum(point["stellar_heating"] @ point["area"]) if "stellar_heating" in point else point.get("absorbed_starlight", 0.0)
             melt_heating += 2 * weight * absorbed
+
+    # the twilight zone under a stellar disk: loose regolith past the terminator, which absorbs starlight too
+    for weight, point in zip(twilight_weight, twilight_points):
+        heating += 2 * weight * (point["stellar_heating"] @ point["area"])
 
     # how much of the thermal light and of the absorbed starlight the layers account for
     by_layers = emission.sum(axis=1)

@@ -47,7 +47,7 @@ class DiskSolution:
     mu, mu_weight: Gauss nodes in mu0 on the day side and their weights; points: the solved point at each (regolith,
     sintered rock or melt)
     sinter, melt: the diagnostics of the sintering and of the melt (sinter_melt.replace_hot_surface), None without one
-    solve_regolith(mu0): solves one more point of loose regolith
+    solve_regolith(mu0, observed=True): solves one more point of loose regolith; observed=False for its temperatures alone
     twilight_mu, twilight_weight, twilight_points: the rings past the terminator that a stellar disk still lights
     """
 
@@ -83,15 +83,18 @@ def solve_disk(params, regolith, system, lighting, *, theta_star, sintered=None,
         facet_grid = facets.FacetGrid(surface.rms, n_theta=params["n_theta"], n_phi=params["n_phi"],
                                       lit_sky_fractions=lighting.lit_sky_fractions, disk_sources=disk_sources)
 
-        def solve(mu0):
-            """ solves a disk point of the surface with stellar zenith cosine mu0 """
+        def solve(mu0, observed=True):
+            """
+            solves a disk point of the surface with stellar zenith cosine mu0; observed=False leaves out what the
+            observers need, for a point that only its temperatures are wanted of
+            """
             return disk_point.solve_disk_point(
                 surface.response, facet_grid, mu0, system.S, F_int=system.F_int, rerad=params["rerad"],
                 backscatter=surface.backscatter, backscatter_zero_phase=surface.backscatter_zero_phase,
-                exit_response=surface.exit_response, phases=surface.phases if seen_at_phases else None,
-                return_intensity=seen_at_eclipse,
-                return_albedos=params["return_albedos"],
-                return_contributions=params["return_contributions"] and seen_at_eclipse)
+                exit_response=surface.exit_response, phases=surface.phases if seen_at_phases and observed else None,
+                return_intensity=seen_at_eclipse and observed,
+                return_albedos=params["return_albedos"] and observed,
+                return_contributions=params["return_contributions"] and seen_at_eclipse and observed)
 
         return facet_grid, solve
 
@@ -102,9 +105,9 @@ def solve_disk(params, regolith, system, lighting, *, theta_star, sintered=None,
     if sintered is not None:
         rock_facet_grid, solve_rock = build_solver(sintered)
 
-        def solve_sintered(mu0):
-            """ solves a disk point of sintered rock with stellar zenith cosine mu0 """
-            return dict(solve_rock(mu0), sintered=True, z=sintered.response.z_lay, facet_grid=rock_facet_grid)
+        def solve_sintered(mu0, observed=True):
+            """ solves a disk point of sintered rock with stellar zenith cosine mu0; observed: as for the regolith """
+            return dict(solve_rock(mu0, observed), sintered=True, z=sintered.response.z_lay, facet_grid=rock_facet_grid)
 
     mu, mu_weight = grids.make_gauss_nodes(params["n_mu"])
     points = list(map_points(solve_regolith, mu))
