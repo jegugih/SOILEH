@@ -10,8 +10,8 @@ S_e, S_i share of diffuse light that the surface of a grain reflects, from outsi
 
 import numpy as np
 
-from soileh_source import sinter_melt
-from soileh_source import read
+from source import sinter_melt
+from source import read
 
 
 def calculate_agent_absorption(lam, n, k, host_n):

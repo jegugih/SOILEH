@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from soileh_source import phys_const as pc
+from source import phys_const as pc
 
 MAX_EXPONENT = 700.0            # largest h c / (lambda k_B T) evaluated, short of overflow
 PER_METER = 1e6                 # converts an intensity per um to one per m

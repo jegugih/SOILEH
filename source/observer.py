@@ -10,9 +10,9 @@ array axes: a phase angles; m views; l wavelength; j layers; n columns; e exit n
 
 import numpy as np
 
-from soileh_source import facets
-from soileh_source import grids
-from soileh_source import scattering
+from source import facets
+from source import grids
+from source import scattering
 
 # exit cosines at which each column's intensity is tabulated: Gauss nodes on panels that crowd toward grazing exit
 EXIT_PANEL_EDGES = np.array([0.0, 0.002, 0.01, 0.04, 0.15, 0.4, 1.0])

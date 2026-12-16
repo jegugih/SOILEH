@@ -5,8 +5,8 @@ symbols: g phase angle [rad], alpha observer phase angle [rad], theta_star angul
 
 import numpy as np
 
-from soileh_source import grids
-from soileh_source import phys_const as pc
+from source import grids
+from source import phys_const as pc
 
 MAX_OMEGA = 1 - 1e-6            # largest single-scattering albedo, short of conservative scattering
 

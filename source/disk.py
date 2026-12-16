@@ -8,12 +8,12 @@ from typing import Callable, Optional
 
 import numpy as np
 
-from soileh_source import disk_point
-from soileh_source import facets
-from soileh_source import grids
-from soileh_source import sinter_melt
-from soileh_source import stellar_disk
-from soileh_source.parameters import Lighting
+from source import disk_point
+from source import facets
+from source import grids
+from source import sinter_melt
+from source import stellar_disk
+from source.parameters import Lighting
 
 N_TWILIGHT_RINGS = 4            # Gauss rings in mu0 across the twilight zone of a stellar disk
 

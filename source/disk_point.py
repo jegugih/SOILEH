@@ -9,12 +9,12 @@ from typing import Optional
 
 import numpy as np
 
-from soileh_source import contribution
-from soileh_source import facets
-from soileh_source import observer
-from soileh_source import phys_const as pc
-from soileh_source import planck
-from soileh_source.column import ConvergenceWarning
+from source import contribution
+from source import facets
+from source import observer
+from source import phys_const as pc
+from source import planck
+from source.column import ConvergenceWarning
 
 POOL_TOLERANCE = 1e-6           # largest change of the pool's spectrum between iterations, relative to its power
 N_POOL_MAX = 30

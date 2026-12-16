@@ -40,10 +40,8 @@ curl -L -o optical_constants/graphite.yml https://raw.githubusercontent.com/poly
 Save the following as `example.py` in the repository root. Run it with `python example.py`. It writes two text files in the current directory and prints the planet-to-star flux ratio near 15 µm.
 
 ```python
-import sys
 import numpy as np
 
-sys.path.insert(0, "src")
 import soileh
 
 # Blackbody surface flux, pi B_lambda, in W m^-2 m^-1
@@ -88,7 +86,7 @@ OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 python example.py
 
 ## Input files
 
-Both files are whitespace-separated numeric text tables with at least two rows. Use wavelength in **microns** for each row. Lines beginning with `#` are comments. This is the default output format if you are using `sphinx_interp`. The [reader](src/soileh_source/read.py) sorts each file by wavelength and ignores extra numeric columns.  The two tables can use different wavelength grids.
+Both files are whitespace-separated numeric text tables with at least two rows. Use wavelength in **microns** for each row. Lines beginning with `#` are comments. This is the default output format if you are using `sphinx_interp`. The [reader](source/read.py) sorts each file by wavelength and ignores extra numeric columns.  The two tables can use different wavelength grids.
 
 ### Stellar spectrum
 
@@ -134,7 +132,7 @@ SOILEH interpolates ω* linearly in wavelength and δ* in log–log space. Outsi
 
 ## Choosing a calculation
 
-Start with a copy of [`soileh.PARAMS`](src/soileh_source/parameters.py). The most useful controls are grouped below.
+Start with a copy of [`soileh.PARAMS`](source/parameters.py). The most useful controls are grouped below.
 
 | Parameter | Meaning |
 |---|---|
@@ -206,6 +204,6 @@ These tables cover 0.21–55.6 µm, and SOILEH holds the end values beyond them 
 | `z`, `disk_points` | Layer depths in metres and solutions at individual disk points |
 | `phase_curve` | Phase angles and spectra, including `flux_ratio_thermal` and `flux_ratio_reflected`, when requested |
 
-Set `out_prefix="run"` to save files. The [writer](src/soileh_source/write.py) records parameters and input hashes in `run_metadata.json`, temperature profiles in `run_Tprofiles.txt` and column data in `run_columns.npz`. Depending on the requested calculations, it also writes `run_spectrum.txt`, `run_albedo.txt`, `run_phase_curve.txt` and layer contributions in `run_contributions.npz` (`return_contributions=True`).
+Set `out_prefix="run"` to save files. The [writer](source/write.py) records parameters and input hashes in `run_metadata.json`, temperature profiles in `run_Tprofiles.txt` and column data in `run_columns.npz`. Depending on the requested calculations, it also writes `run_spectrum.txt`, `run_albedo.txt`, `run_phase_curve.txt` and layer contributions in `run_contributions.npz` (`return_contributions=True`).
 
 For scientific use, make sure to perform a sensitivity test to e.g. wavelength coverage, vertical resolution, disk sampling and facet sampling. Note that each facet has a steady-state, one-dimensional subsurface column that are coupled radiatively at the top only. The model omits lateral conduction, time-dependent heating, and (very thin) atmospheric transport. Use at your own risk.

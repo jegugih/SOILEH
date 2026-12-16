@@ -15,9 +15,9 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from soileh_source import phys_const as pc
-from soileh_source import planck
-from soileh_source.scattering import MAX_OMEGA, pick_single_scattering
+from source import phys_const as pc
+from source import planck
+from source.scattering import MAX_OMEGA, pick_single_scattering
 
 # heating table
 T_TABLE_MIN, T_TABLE_MAX = 15.0, 4000.0         # temperatures covered, in K
