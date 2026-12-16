@@ -66,9 +66,9 @@ def make_header(params, out, solution):
 
     weathered = ""
     if params["weathering_fraction"] > 0:
-        weathered = (f", weathered by {params['weathering_fraction']:g} of {params['weathering_file']} in the "
-                     f"{params['weathering_site']}")
-        if params["weathering_site"] == "grains":
+        weathered = (f", weathered by {params['weathering_fraction']:g} of {params['weathering_file']} "
+                     f"{params['weathering_site']} the grains")
+        if params["weathering_site"] == "inside":
             weathered += f" (grain_size = {params['grain_size']:g} um, grain_n = {params['grain_n']:g})"
     header = (f"optics = {params['optics_file']}{weathered}; star = {params['stellar_file']}; "
               f"Rstar = {params['Rstar']} R_sun, Rp = {params['Rp']} R_earth, "

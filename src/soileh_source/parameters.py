@@ -22,7 +22,7 @@ PARAMS = dict(                # units and meaning beside each
 
     weathering_fraction=0.0,  # space weathering: volume of a dark agent, e.g. nanophase iron or graphite, per volume of grains
     weathering_file=None,     # optical constants of the agent: col 1 wavelength [um], col 2 n, col 3 k
-    weathering_site="grains", # where the agent sits: "grains" inside them (omega* falls), "medium" as fines between them
+    weathering_site="inside", # where the agent sits: "inside" the grains (omega* falls), or "between" them as fines
                               # (absorption is added to the medium, so delta* falls too)
     grain_size=None,          # [um] mean path of light through a grain, about its diameter; for weathering inside the grains
     grain_n=1.6,              # refractive index of the grains, for weathering inside them
@@ -139,9 +139,9 @@ def check_parameters(params):
         raise ValueError("return_eclipse = False leaves nothing to calculate without phase_curve_angles")
 
     # weathering needs the optical constants of its agent and, inside the grains, their size
-    if params["weathering_site"] not in ("grains", "medium"):
-        raise ValueError(f"weathering_site must be 'grains' or 'medium', not {params['weathering_site']!r}")
+    if params["weathering_site"] not in ("inside", "between"):
+        raise ValueError(f"weathering_site must be 'inside' or 'between', not {params['weathering_site']!r}")
     if params["weathering_fraction"] > 0 and params["weathering_file"] is None:
         raise ValueError("weathering_fraction > 0 needs weathering_file, the optical constants n and k of the agent")
-    if params["weathering_fraction"] > 0 and params["weathering_site"] == "grains" and params["grain_size"] is None:
+    if params["weathering_fraction"] > 0 and params["weathering_site"] == "inside" and params["grain_size"] is None:
         raise ValueError("weathering inside the grains needs grain_size [um], the mean path of light through a grain")

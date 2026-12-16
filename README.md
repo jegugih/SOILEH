@@ -30,6 +30,11 @@ cd SOILEH
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install numpy scipy
+
+# optical constants of iron and graphite, for space weathering (Querry 1985, from refractiveindex.info, public domain)
+mkdir -p optical_constants
+curl -L -o optical_constants/iron.yml https://raw.githubusercontent.com/polyanskiy/refractiveindex.info-database/main/database/data/main/Fe/nk/Querry.yml
+curl -L -o optical_constants/graphite.yml https://raw.githubusercontent.com/polyanskiy/refractiveindex.info-database/main/database/data/main/C/nk/Querry-DixonKS2.yml
 ```
 
 Save the following as `example.py` in the repository root. Run it with `python example.py`. It writes two text files in the current directory and prints the planet-to-star flux ratio near 15 µm.
@@ -166,18 +171,18 @@ Set `melt_T` in K to specify the temperature of the solidus. Disk points with fa
 
 Set `weathering_fraction` to darken the regolith with an agent in particles much smaller than the wavelength, such as nanophase iron or fine graphite ([Hapke 2001](https://doi.org/10.1029/2000JE001338)). The fraction is the volume of the agent per volume of grains. `weathering_file` is a table of the agent's optical constants (see below), and `weathering_site` sets where the agent sits:
 
-- `"grains"` (default): inside the grains. The single-scattering albedo falls toward the grain's surface reflection, and the extinction length stays. Set `grain_size` in µm, the mean path of light through a grain, which is about its diameter. `grain_n` is the refractive index of the grains (default 1.6).
-- `"medium"`: as separate fines between the grains. Their absorption is added to the medium, so the albedo and the extinction length both fall. The fines fill `1 - porosity` of the regolith.
+- `"inside"` (default): inside the grains. The single-scattering albedo falls toward the grain's surface reflection, and the extinction length stays. Set `grain_size` in µm, the mean path of light through a grain, which is about its diameter. `grain_n` is the refractive index of the grains (default 1.6).
+- `"between"`: as separate fines between the grains. Their absorption is added to the medium, so the albedo and the extinction length both fall. The fines fill `1 - porosity` of the regolith.
 
-SOILEH does not include optical constants. The file needs wavelength in microns, n and k on each row; any other line is skipped, so a record of the [refractiveindex.info database](https://refractiveindex.info) (public domain) can be used as it is downloaded. For example, from the tables of [Querry (1985)](https://apps.dtic.mil/sti/citations/ADA158623):
+The setup above downloads the optical constants of iron and graphite into `optical_constants/`; SOILEH itself does not include any. For another agent, the file needs wavelength in microns, n and k on each row; any other line is skipped, so a record of the [refractiveindex.info database](https://refractiveindex.info) (public domain) can be used as it is downloaded. The two files are from the tables of [Querry (1985)](https://apps.dtic.mil/sti/citations/ADA158623):
 
-- iron: [page](https://refractiveindex.info/?shelf=main&book=Fe&page=Querry), [file](https://raw.githubusercontent.com/polyanskiy/refractiveindex.info-database/master/database/data/main/Fe/nk/Querry.yml)
-- graphite: [file](https://raw.githubusercontent.com/polyanskiy/refractiveindex.info-database/master/database/data/main/C/nk/Querry-DixonKS2.yml)
+- iron: [page](https://refractiveindex.info/?shelf=main&book=Fe&page=Querry), [file](https://raw.githubusercontent.com/polyanskiy/refractiveindex.info-database/main/database/data/main/Fe/nk/Querry.yml)
+- graphite: [file](https://raw.githubusercontent.com/polyanskiy/refractiveindex.info-database/main/database/data/main/C/nk/Querry-DixonKS2.yml)
 
 ```python
 params.update(
     weathering_fraction=0.005,
-    weathering_file="Querry.yml",
+    weathering_file="optical_constants/iron.yml",
     grain_size=40.0,
 )
 ```

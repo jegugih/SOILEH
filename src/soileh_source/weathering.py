@@ -37,7 +37,7 @@ def calculate_grain_reflectances(grain_n):
     return S_e, 1.0 - (1.0 - S_e) / grain_n**2
 
 
-def weather_grains(omega_star, added_depth, grain_n):
+def weather_inside(omega_star, added_depth, grain_n):
     """
     returns omega* of grains that hold an absorber (Hapke 2001); delta* stays, since the grains are as large as before
     a grain scatters omega = S_e + (1 - S_e) (1 - S_i) Theta / (1 - S_i Theta), Theta: share of the light inside that
@@ -59,7 +59,7 @@ def weather_grains(omega_star, added_depth, grain_n):
     return np.where(is_crossed, weathered, omega_star)
 
 
-def weather_medium(omega_star, delta_star, added_absorption):
+def weather_between(omega_star, delta_star, added_absorption):
     """
     returns omega* and delta* [um] of a regolith with absorbing fines between its grains: the absorption coefficient
     (1 - omega*) / delta* grows by added_absorption [um^-1] (l), and the scattering coefficient omega* / delta* stays
@@ -75,8 +75,8 @@ def weather_optics(params, lam, omega_star, delta_star):
     """
     returns omega* and delta* [um] of the regolith after space weathering, unchanged if weathering_fraction is 0
     weathering_fraction: volume of the agent per volume of grains; weathering_file: its n and k (read.read_optical_constants)
-    weathering_site "grains": the agent is inside the grains, of index grain_n and mean light path grain_size [um]
-    weathering_site "medium": it is fines in the empty space between the grains, which fill 1 - porosity of the regolith
+    weathering_site "inside": the agent is inside the grains, of index grain_n and mean light path grain_size [um]
+    weathering_site "between": it is fines in the empty space between the grains, which fill 1 - porosity of the regolith
     """
 
     fraction = params["weathering_fraction"]
@@ -84,10 +84,10 @@ def weather_optics(params, lam, omega_star, delta_star):
         return omega_star, delta_star
     n, k = read.read_optical_constants(params["weathering_file"], lam)
 
-    if params["weathering_site"] == "grains":
+    if params["weathering_site"] == "inside":
         absorption = fraction * calculate_agent_absorption(lam, n, k, host_n=params["grain_n"])
-        return weather_grains(omega_star, absorption * params["grain_size"], params["grain_n"]), delta_star
+        return weather_inside(omega_star, absorption * params["grain_size"], params["grain_n"]), delta_star
 
     absorption = fraction * (1.0 - params["porosity"]) * calculate_agent_absorption(lam, n, k, host_n=1.0)
 
-    return weather_medium(omega_star, delta_star, absorption)
+    return weather_between(omega_star, delta_star, absorption)
