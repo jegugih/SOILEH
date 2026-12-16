@@ -127,7 +127,7 @@ $$
 $$
 
 - **Single-scattering albedo** is the probability of scattering at an interaction. Laboratory hemispherical reflectance requires a radiative-transfer inversion before it can be used in column 2.
-- **Extinction length** sets vertical optical depth through $\tau=z/\delta^*$. If you have the absorption length of the same medium, use $\delta^*=(1-\omega^*)\,\delta_{\rm abs}$ for nonzero absorption. Reflectance alone generally leaves this physical length unconstrained.
+- **Extinction length** sets vertical optical depth through $`\tau=z/\delta^*`$. If you have the absorption length of the same medium, use $`\delta^*=(1-\omega^*)\,\delta_{\rm abs}`$ for nonzero absorption. Reflectance alone generally leaves this physical length unconstrained.
 
 SOILEH interpolates ω* linearly in wavelength and δ* in log–log space. Outside the table it holds the nearest endpoint value and issues a warning. Make sure to check the effect of extrapolation on both absorbed starlight and emitted power.
 
