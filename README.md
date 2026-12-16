@@ -6,10 +6,10 @@ SOILEH is a 1.5D radiative-conductive equilibrium code that predicts the thermal
 
 The model combines:
 
-- sub-surface temperature gradients with internal heating source and vertical thermal conductivity;
+- sub-surface temperature gradients with internal heating and vertical thermal conductivity;
 - thermal beaming due to surface roughness and mutual heating/shadowing;
-- space weathering with iron or graphite;
 - initial single-scattering reflection (e.g. opposition effects);
+- space weathering with iron or graphite;
 - partial sintering and melting of the surface near the sub-stellar point. 
  
 
@@ -131,13 +131,14 @@ $$
 
 SOILEH interpolates ω* linearly in wavelength and δ* in log–log space. Outside the table it holds the nearest endpoint value and issues a warning. Make sure to check the effect of extrapolation on both absorbed starlight and emitted power.
 
-The table can also state the porosity and the grain size (in µm) of the regolith in a comment line:
+The table can also state the porosity and the grain size (*diameter* in µm) of the regolith used to calculate the table in a comment line, and SOILEH can use it where relevant (see "weathering" below):
 
 ```text
 # porosity = 0.7, grain_size = 40
+# wavelength_um omega_star delta_star_um
+...
 ```
 
-Set `porosity="file"` or `grain_size="file"` to use those values in place of a number. `porosity` sets the width of the opposition surge and how much of the regolith weathering fines fill, and `grain_size` is the path of light through a grain for weathering inside the grains.
 
 ## Choosing a calculation
 
@@ -154,7 +155,7 @@ Start with a copy of [`soileh.PARAMS`](soileh_source/parameters.py), which conta
 | `n_mu`, `n_theta`, `n_phi` | Resolution of the planetary disk, facet tilt and facet azimuth |
 | `n_layers`, `z_max_mult` | Vertical resolution and depth. Set both to `None` for automatic selection |
 | `strict` | Raise an error on convergence warnings or temperatures outside the tabulated range |
-| `blackbody` | Shortcut for a reference smooth blackbody rock with no temperature gradient if `True`.     |
+| `blackbody` | Set `True` to ignore most options and calculate a slab blackbody smooth sphere     |
 
 ### Eclipse and phase geometry
 
@@ -169,7 +170,6 @@ curve = soileh.run_soileh(params, verbose=False)["phase_curve"]
 FpFs_phase_curve_ppm = 1e6 * curve["flux_ratio"]  # shape (number of angles, number of wavelengths)
 ```
 
-By default, `soft_shadows="auto"` and `lit_sky_fractions="auto"` use the star as a point source and tilt-based sky fractions for the eclipse spectrum. Phase curves include the finite stellar disk in illumination and distinguish the sky visible to lit and shaded parts of a facet. Set both options explicitly to `True` or both to `False` to compare the two calculations under matching illumination. The separate `finite_star` option controls averaging of the opposition surge over the stellar disk. All of these options only really matter if your planet is close to the star. 
 
 ## Space weathering, sintering, and melting
 
@@ -177,13 +177,12 @@ By default, `soft_shadows="auto"` and `lit_sky_fractions="auto"` use the star as
 
 Set `weathering_fraction` to darken the regolith with an agent much smaller than the wavelength, such as nanophase iron or fine graphite ([Hapke 2001](https://doi.org/10.1029/2000JE001338)). The fraction is the volume of the agent per volume of grains. `weathering_file` is a table of the weathering agent's optical constants (see below), and `weathering_site` sets where the agent sits:
 
-- `"inside"` (default): inside the grains. The single-scattering albedo falls toward the grain's surface reflection, and the extinction length stays. Set `grain_size` in µm, the mean path of light through a grain, which is about its diameter. `grain_n` is the refractive index of the grains (default 1.6). There's no consistency check that these values match the values used to generate the optics table; that's on the user. Recommended for nanophase iron.
+- `"inside"` (default): inside the grains. The single-scattering albedo falls toward the grain's surface reflection, and the extinction length stays. Set `grain_size` in µm, the mean path of light through a grain, which is about its diameter. `grain_n` is the refractive index of the grains (default 1.6). Recommended for nanophase iron.
 - `"between"`: as separate fines between the grains. Their absorption is added to the medium, so the albedo and the extinction length both fall. The fines fill `1 - porosity` of the regolith. Recommended for graphite.
 
-The quick start setup above downloads the optical constants of iron and graphite into `optical_constants/`; SOILEH itself does not include any. For another agent, the file needs wavelength in microns, n and k on each row; any other line is skipped. Files from the [refractiveindex.info database](https://refractiveindex.info) (public domain) can be used as it is downloaded. The two files are from the tables of [Querry (1985)](https://apps.dtic.mil/sti/citations/ADA158623):
+Set `grain_size="file"` or `porosity="file"` to use the values in the optical tables automatically (note that `porosity` also sets the width of the opposition surge).
 
-- iron: [page](https://refractiveindex.info/?shelf=main&book=Fe&page=Querry), [file](https://raw.githubusercontent.com/polyanskiy/refractiveindex.info-database/main/database/data/main/Fe/nk/Querry.yml)
-- graphite: [file](https://raw.githubusercontent.com/polyanskiy/refractiveindex.info-database/main/database/data/main/C/nk/Querry-DixonKS2.yml)
+The quick start setup above downloads the optical constants of iron and graphite into `optical_constants/`; SOILEH itself does not include any. For another agent, the file needs wavelength in microns, n and k on each row; any other line is skipped. Files from the [refractiveindex.info database](https://refractiveindex.info) (public domain) can be used as it is downloaded. The two files are from the tables of [Querry (1985)](https://apps.dtic.mil/sti/citations/ADA158623).
 
 ```python
 params.update(
@@ -197,11 +196,11 @@ These tables cover 0.21–55.6 µm, and SOILEH holds the end values beyond them 
 
 ### Sintering
 
-SOILEH allows for welding the regolith into rock where it is hot enough. Set `sinter_T` in K to specify the threshold temperature. Disk points whose mean column exceeds this temperature are solved again with separate optical properties, conductivity, and roughness. Set them by `sinter_optics_file` (same format as the regolith's), `sinter_k_cond` (default 2 W m⁻¹ K⁻¹), and `sinter_rms` (default: the regolith's `rms`). By default the hottest layer in the column sets the threshold. Use `sinter_test="surface"` to check the top layer only. The rock has no shadow-hiding surge. 
+SOILEH allows for welding the regolith into rock where it is hot enough. Set `sinter_T` in K to specify the threshold temperature (default `None` which turns sintering off). Disk points whose mean column exceeds this temperature are solved again with separate optical properties, conductivity, and roughness. Set them by `sinter_optics_file` (same format as the regolith's), `sinter_k_cond` (default: 2 W m⁻¹ K⁻¹), and `sinter_rms` (default: the regolith's `rms`). By default the hottest layer in the column sets the threshold. Use `sinter_test="surface"` to check the top layer only. The rock has no shadow-hiding surge. 
 
 ### Melt
 
-Similar to sintering, SOILEH allows for melting the surface where it is hot enough. Set `melt_T` in K to specify the temperature of the solidus. Disk points exceeding this chosen temperature will be replaced with the melt. By default the hottest layer in the column sets the threshold. Use `melt_test="surface"` to check the top layer only, or `melt_replace=False` to report melt fractions only without the replacement. With `sinter_T` also set, melting is tested after sintering; rocks usually melt less easily because it conducts heat away from its hottest layer more efficiently.
+Similar to sintering, SOILEH allows for melting the surface where it is hot enough. Set `melt_T` in K to specify the temperature of the solidus (default `None` which turns melting off). Disk points exceeding this chosen temperature will be replaced with the melt. By default the hottest layer in the column sets the threshold. Use `melt_test="surface"` to check the top layer only, or `melt_replace=False` to report melt fractions only without the replacement. With `sinter_T` also set, melting is checked after sintering. Rocks usually melt less easily because it conducts heat away from its hottest layer more efficiently, so the melt zone is usually in the center of a sintered zone (where it is hottest). If the unsintered regolith melts first, the melt replaces the whole zone and no sintered rock is left.
 
 
 ## Reading results

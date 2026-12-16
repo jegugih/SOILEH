@@ -22,7 +22,6 @@ The shadow-hiding surge is normalized (`shoe_conserve = True`, the default) and 
 ## Sintering and melt
 
 - **Tested on the mean of the facets.** A disk point sinters or melts only when the *mean* temperature profile averaged over facets exceeds the threshold. Facets hotter than the mean can exceed it at disk points that stay un-sintered/un-molten.
-- **Which mean.** By default the facets are averaged by area (`facet_mean = "area"`). Averaged by what the star sees of each (`facet_mean = "visible"`), the facets that face the star count most: on a rough powder (RMS 20°) that mean is 500 K hotter next to the terminator, 200 K at μ0 = 0.3 and 6 K under the star. With `sinter_T` = 1000 K, 70% of the dayside sinters by area and all of it by the visible mean, while the eclipse depth changes by 1% or less. The surface coverage is therefore much less certain than the spectrum. `area_above` in the sintering and melt diagnostics gives the share of the facet area above the threshold at each disk point.
 - **Surfaces are not mixed** within a disk point: one material per ring of the disk. You could in theory have a sintered layer below an unsintered layer, and this code doesn't do that.
 - **The melt is flat (no roughness), opaque and isothermal.** It mirrors a point star: the glint is on or off, with no finite stellar disk and no roughness. 
 - **Contributions.** Sintered rock has its own layers, so its emission is counted in `emission_sintered`, not by layer.
@@ -30,8 +29,7 @@ The shadow-hiding surge is normalized (`shoe_conserve = True`, the default) and 
 
 ## Space weathering
 
-- The absorption of the dark agent is the electric-dipole formula of Hapke (2001). For 10 nm iron, Mie theory gives 3–7%
-  more absorption below 3 µm and 1.3–4 times more beyond 10 µm, where metals also absorb through magnetic dipoles.
+- The absorption of the darkening agent is based on Hapke (2001). For 10 nm iron, Mie theory gives 3–7% more absorption below 3 µm and 1.3–4 times more beyond 10 µm, where metals also absorb through magnetic dipoles.
 - Inside the grains, `weathering_fraction` is an effective parameter when ω\* comes from measured reflectance: the
   formula reads ω\* as the scattering of one grain of index `grain_n` and light path `grain_size`. Where ω\* is already at
   or below what the grain's surface reflects (0.106 for `grain_n` = 1.6), no amount of the agent darkens it further:
@@ -39,16 +37,8 @@ The shadow-hiding surge is normalized (`shoe_conserve = True`, the default) and 
 
 ## Regolith optics
 
-- **The extinction length is not measured.** The reflectance of a thick powder gives ω\* only: it fixes the product of
-  the absorption coefficient and δ\*, so δ\* has to come from the size of the grains, their packing and how far forward
-  they scatter. Taken from the grain size alone, δ\* = 4r/(3φ) for grains of radius r at filling factor φ, it is the same
-  at every wavelength, which assumes that light leaves a grain in all directions alike once diffraction is set apart.
-  Irregular grains are close to that (Lin et al. 2025). Grains that scatter forward as clear spheres do, an extreme, have
-  a δ\* 2–3 times longer in starlight than in the thermal infrared: the eclipse depth then changes by up to 2% at
-  2–5 µm, and falls by 2% (basalt) to 8% (dunite, granite) at 15 µm. δ\* also goes as 1/φ, which is rarely known.
-- **`porosity`, `grain_size` and `k_cond` are separate inputs.** Nothing checks them against the grains that the optics
-  table's δ\* was made for, unless `porosity` and `grain_size` are read from the table (`"file"`). The conductivity does
-  not follow from either.
+- **The extinction length is not measured.** The reflectance of a thick powder gives ω\* only: it fixes the product of the absorption coefficient and δ\*, so δ\* has to come from the size of the grains, their packing and how far forward they scatter. Taken from the grain size alone, δ\* = 4r/(3φ) for grains of radius r at filling factor φ, it is the same at every wavelength, which assumes that light leaves a grain in all directions alike. This is mostly true for irregular grains (Lin et al. 2025). Grains that scatter forward like spheres (asymmetry parameter g = 0.65) have a δ\* 2–3 times longer in starlight than in the thermal infrared: the eclipse depth then changes by up to 2% at 2–5 µm, and falls by 2% (basalt) to 8% (dunite, granite) at 15 µm. δ\* also goes as 1/φ, which is rarely known.
+- **`porosity`, `grain_size` and `k_cond` are separate inputs.** Nothing checks them against the grains that the optics table's δ\* was made for, unless `porosity` and `grain_size` are read from the table (`"file"`). The conductivity does not follow from either.
 
 ## Physics that is not in the model
 
@@ -68,8 +58,9 @@ The shadow-hiding surge is normalized (`shoe_conserve = True`, the default) and 
   disk's rings, and where the horizon leaves one or two rings of a sintered or molten cap in sight, those carry it alone.
 - **Stellar disk and twilight zone.** With `soft_shadows`, the star is 2 × 3 sources and the twilight zone past the
   terminator is 4 rings, whatever `n_mu` is. For a star of angular radius 11° and a smooth surface, the thermal light
-  against 16 × 24 sources and 24 rings is within 0.1% up to a phase angle of 90°, −0.6% at 150°, −2% at 170° and +5% at
-  180° (0.02 ppm at 15 µm). The numbers are `N_DISK_RADII` and `N_DISK_ANGLES` in `stellar_disk.py` and
+  against 16 × 24 sources and 24 rings is within 0.1% up to a phase angle of 90°, −0.7% at 150°, −1% at 170° and +5% at
+  180° (0.02 ppm at 15 µm). A rough surface (RMS 30°) is also 0.3% too bright at full phase, and its reflected light
+  2.5% too faint at 170°. The numbers are `N_DISK_RADII` and `N_DISK_ANGLES` in `stellar_disk.py` and
   `N_TWILIGHT_RINGS` in `disk.py`, not parameters.
-- **Memory.** A column response keeps three arrays of 8 `n_lam` `n_layers`² bytes. Building it takes 5.7 GiB for 1,600
-  wavelengths and 320 layers, and 0.7 GiB for 80 layers.
+- **Memory.** A column response keeps two arrays of 8 `n_lam` `n_layers`² bytes. Building it takes 5.9 GiB for 1,600
+  wavelengths and 320 layers, and 0.7 GiB for 80 layers, with either solver.
