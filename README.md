@@ -13,7 +13,7 @@ The model combines:
 - partial sintering and melting of the surface near the sub-stellar point. 
  
 
-SOILEH is primarily a radiative transfer code. It models each surface facet as a subsurface column that the stellar light penetrates with corresponding incident angle and is then absorbed or scattered per layer. Nearby facets are then radiatively coupled through a shared pool that sums the fluxes that emerges from the top of the columns, which is then redistributed statistically based on the mutual facet angles. Once a steady-state temperature structure is found, SOILEH then computes the emergent flux for an observer at a given phase. 
+SOILEH is primarily a radiative transfer code. It models each surface facet as a subsurface column that the stellar light penetrates with corresponding incident angle and is then absorbed or scattered per layer. Nearby facets are then radiatively coupled through a shared pool that sums the fluxes that emerges from the top of the columns, which is then redistributed based on each facet's tilt and how much of its own sky is blocked. Once a steady-state temperature structure is found, SOILEH then computes the emergent flux for an observer at a given phase. 
 
 The code has no connection to the radiative-convective equilibrium atmosphere and surface code `HELIOS`, other than the coincidental and rather brilliant pun of its namesake ("Sorry, what does your code do again, sorry? Just *soil, eh?*").
 
@@ -210,4 +210,4 @@ Similar to sintering, SOILEH allows for melting the surface where it is hot enou
 
 Set `out_prefix` to a non-empty string (e.g. `run`) to save files. The [writer](soileh_source/write.py) records parameters and input hashes in `run_metadata.json`, temperature profiles in `run_Tprofiles.txt` and column data in `run_columns.npz`. Depending on the requested calculations, it also writes `run_spectrum.txt`, `run_albedo.txt`, `run_phase_curve.txt` and layer contributions in `run_contributions.npz` (`return_contributions=True`).
 
-For scientific use, make sure to perform a sensitivity test to e.g. wavelength coverage, vertical resolution, disk sampling, and facet sampling to make sure enough points are used. Note that each facet has a steady-state, one-dimensional subsurface column that are coupled radiatively at the top only. The model omits lateral conduction, time-dependent heating, and (very thin) atmospheric transport. Use at your own risk.
+For scientific use, make sure to perform a sensitivity test to e.g. wavelength coverage, vertical resolution, disk sampling, and facet sampling to make sure enough points are used. Note that each facet has a steady-state, one-dimensional subsurface column that are coupled radiatively at the top only. The model omits lateral conduction, time-dependent heating, and (very thin) atmospheric transport. See [known_issues](docs/KNOWN_ISSUES.md) for details. Use at your own risk.

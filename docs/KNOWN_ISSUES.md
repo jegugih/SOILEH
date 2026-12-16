@@ -1,9 +1,9 @@
 # Known issues
 
 Model limitations and open numerical problems, with their measured sizes. The sizes are for measured basalt and granite
-powders on a hot rocky planet around an M dwarf, integrated over all observed phases. It will differ for other cases.
+powders on a hot rocky planet around an M dwarf, integrated over all observed phases. They will differ for other cases.
 
-I acknowledge the use of Chat-GPT Astra for providing an adversarial code review.
+I acknowledge the use of ChatGPT Astra for providing an adversarial code review.
 
 ## Energy in the light that is seen
 
