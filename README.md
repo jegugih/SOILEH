@@ -8,19 +8,20 @@ The model combines:
 
 - sub-surface temperature gradients with internal heating source and vertical thermal conductivity;
 - thermal beaming due to surface roughness and mutual heating/shadowing;
+- space weathering with iron or graphite;
 - initial single-scattering reflection (e.g. opposition effects);
-- partial melting of the surface at the sub-stellar point. 
+- partial sintering and melting of the surface near the sub-stellar point. 
  
 
-It solves the steady state temperatures of the columns below surface facets that are radiatively coupled, then computes the emergent flux for an observed at a given phase. 
+SOILEH is primarily a radiative transfer code. It models each surface facet as a subsurface column that the stellar light penetrates with corresponding incident angle and is then absorbed or scattered per layer. Nearby facets are then radiatively coupled through a shared pool that sums the fluxes that emerges from the top of the columns, which is then redistributed statistically based on the mutual facet angles. Once a steady-state temperature structure is found, SOILEH then computes the emergent flux for an observer at a given phase. 
 
-The code has no connection to the radiative-convective equilibrium atmosphere and surface code `HELIOS`, other than the coincidental and rather brilliant pun of its namesake ("Sorry, what does your code model?" "*Some soil, eh?*").
+The code has no connection to the radiative-convective equilibrium atmosphere and surface code `HELIOS`, other than the coincidental and rather brilliant pun of its namesake ("Sorry, what does your code do again, sorry? Just *soil, eh?*").
 
 Any questions or concerns would be appreciated and should be directed to jih@stsci.edu. 
 
 ## Quick start
 
-The repository contains the Python model. You supply a stellar spectrum and a table of regolith optical properties. The example below generates both from scratch using a blackbody star and a toy synthetic surface.
+The repository contains the radiative transfer model. You need to supply a stellar spectrum and a table of regolith optical properties. The example below generates both from scratch using a blackbody star and a toy synthetic surface.
 
 SOILEH only requires NumPy and SciPy, but we still recommend a new environment for posterity. We recommend Python 3.11 or newer. 
 
@@ -37,7 +38,7 @@ curl -L -o optical_constants/iron.yml https://raw.githubusercontent.com/polyansk
 curl -L -o optical_constants/graphite.yml https://raw.githubusercontent.com/polyanskiy/refractiveindex.info-database/main/database/data/main/C/nk/Querry-DixonKS2.yml
 ```
 
-Save the following as `example.py` in the repository root. Run it with `python example.py`. It writes two text files in the current directory and prints the planet-to-star flux ratio near 15 µm.
+Save the following as `soileh_example.py` in the repository root. Run it with `python soileh_example.py`. It writes two text files in the current directory and prints the planet-to-star flux ratio near 15 µm.
 
 ```python
 import numpy as np
@@ -76,17 +77,17 @@ for key in ("depth", "depth_thermal", "depth_reflected"):
     print(f"{key}: {1e6 * out[key][i]:.3f} ppm")
 ```
 
-For these inputs, expect about **110.24 ppm at 15.13 µm**, including 0.07 ppm of reflected light. This is a single wavelength bin. To compare with broadband photometry, integrate the planetary and stellar spectra separately with the instrument response and appropriate detector weighting, then take their ratio.
+For these inputs, expect about **110.24 ppm at 15.13 µm**, including 0.07 ppm of reflected light. (Note: this is a single wavelength bin. To compare with broadband photometry, integrate the planetary and stellar spectra separately with the appropriate weighting for the instrument, then take their ratio.)
 
-If the example runs slowly, try limiting the threads used by your numerical libraries. SOILEH’s `n_threads` controls disk points independently of these libraries.
+If the example runs slowly, try limiting the threads used by your numerical libraries. SOILEH’s `n_threads` distributes disk points independently of these libraries.
 
 ```bash
-OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 python example.py
+OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 python soileh_example.py
 ```
 
 ## Input files
 
-Both files are whitespace-separated numeric text tables with at least two rows. Use wavelength in **microns** for each row. Lines beginning with `#` are comments. This is the default output format if you are using `sphinx_interp`. The [reader](soileh_source/read.py) sorts each file by wavelength and ignores extra numeric columns.  The two tables can use different wavelength grids.
+Both the stellar spectrum and regolith optical table files are whitespace-separated numeric text tables with at least two rows, with `#` used for comments. Use wavelengths in **microns** for each row. The [reader](soileh_source/read.py) ignores extra numeric columns in the file and sorts each file by wavelength.  The two tables can use different wavelength grids.
 
 ### Stellar spectrum
 
@@ -95,7 +96,7 @@ Both files are whitespace-separated numeric text tables with at least two rows. 
 | 1 | Wavelength | µm |
 | 2 | Spectral flux density at the stellar surface | W m⁻² m⁻¹ by default |
 
-SOILEH multiplies column 2 by `stellar_flux_scale` to obtain W m⁻² µm⁻¹. The default is `1e-6`. Set it to `1.0` for a spectrum already written in per micron. For a blackbody, for instance, supply $\pi$ times the Planck radiance, $\pi B(T_{\rm{eff}})$ .
+The second column is the per-wavelength flux density *at the surface*. For a blackbody, for instance, supply $\pi$ times the Planck radiance, $\pi B(T_{\rm{eff}})$. This is the default output format if you are using `sphinx_interp`. SOILEH multiplies column 2 by `stellar_flux_scale` to obtain W m⁻² µm⁻¹. The default is `1e-6`. Set it to `1.0` for a spectrum already written in per micron.
 
 The reader integrates the spectrum over model bins. Wavelengths outside the file contribute zero stellar flux, and flux ratios are undefined (`NaN`) in bins with zero stellar flux.
 
@@ -107,7 +108,7 @@ The reader integrates the spectrum over model bins. Wavelengths outside the file
 | 2 | Single-scattering albedo ω* | Dimensionless, 0 to 1 |
 | 3 | Extinction length δ* | µm, strictly positive |
 
-For example, the synthetic surface above can also be supplied as plain text.
+For example, the synthetic surface above would look like this in plain text:
 
 ```text
 # wavelength_um   omega_star   delta_star_um
@@ -125,14 +126,14 @@ $$
 \delta^* = \frac{1}{\beta_{\rm abs}+\beta_{\rm sca}}.
 $$
 
-- **Single-scattering albedo** is the probability of scattering at an interaction. Laboratory reflectance requires a radiative-transfer inversion before it can be used in column 2.
+- **Single-scattering albedo** is the probability of scattering at an interaction. Laboratory hemispherical reflectance requires a radiative-transfer inversion before it can be used in column 2.
 - **Extinction length** sets vertical optical depth through $\tau=z/\delta^*$. If you have the absorption length of the same medium, use $\delta^*=(1-\omega^*)\,\delta_{\rm abs}$ for nonzero absorption. Reflectance alone generally leaves this physical length unconstrained.
 
-SOILEH interpolates ω* linearly in wavelength and δ* in log–log space. Outside the table it holds the nearest endpoint value and issues a warning. Check the effect of extrapolation on both absorbed starlight and emitted power.
+SOILEH interpolates ω* linearly in wavelength and δ* in log–log space. Outside the table it holds the nearest endpoint value and issues a warning. Make sure to check the effect of extrapolation on both absorbed starlight and emitted power.
 
 ## Choosing a calculation
 
-Start with a copy of [`soileh.PARAMS`](soileh_source/parameters.py). The most useful controls are grouped below.
+Start with a copy of [`soileh.PARAMS`](soileh_source/parameters.py), which contains the default settings. The most useful controls are grouped below.
 
 | Parameter | Meaning |
 |---|---|
@@ -148,7 +149,7 @@ Start with a copy of [`soileh.PARAMS`](soileh_source/parameters.py). The most us
 
 ### Eclipse and phase geometry
 
-The eclipse spectrum uses a dayside view with the reflected-light phase correction evaluated at first contact by default. Set `eclipse_phase_angle=0.0` for the zero-phase correction. For the actual visible portion of the planet at a specified phase, use the phase curve. Angles are in degrees, with 0° at full phase (eclipse) and 180° at new phase (transit).
+The eclipse spectrum uses a dayside view with the reflected-light phase correction evaluated at **first contact** by default, because you don't see the planet at zero phase if it is eclipsing (duh). Set `eclipse_phase_angle=0.0` for exactly zero-phase correction. For the actual visible portion of the planet at a specified phase, use the phase curve. Angles are in degrees, with 0° at full phase (eclipse) and 180° at new phase (transit).
 
 ```python
 params.update(
@@ -159,24 +160,18 @@ curve = soileh.run_soileh(params, verbose=False)["phase_curve"]
 FpFs_phase_curve_ppm = 1e6 * curve["flux_ratio"]  # shape (number of angles, number of wavelengths)
 ```
 
-By default, `soft_shadows="auto"` and `lit_sky_fractions="auto"` use a point source and tilt-based sky fractions for the eclipse spectrum. Phase curves include the finite stellar disk in illumination and distinguish the sky visible to lit and shaded parts of a facet. Set both options explicitly to `True` or both to `False` to compare the two calculations under matching illumination. The separate `finite_star` option controls averaging of the opposition surge over the stellar disk. All of these options only really matter if your planet is close to the star. 
+By default, `soft_shadows="auto"` and `lit_sky_fractions="auto"` use the star as a point source and tilt-based sky fractions for the eclipse spectrum. Phase curves include the finite stellar disk in illumination and distinguish the sky visible to lit and shaded parts of a facet. Set both options explicitly to `True` or both to `False` to compare the two calculations under matching illumination. The separate `finite_star` option controls averaging of the opposition surge over the stellar disk. All of these options only really matter if your planet is close to the star. 
 
-### Sintering
-
-Set `sinter_T` in K to weld the regolith into rock where it is hot enough. Disk points whose loose regolith exceeds this temperature are solved again as rock, with the optics table `sinter_optics_file` (same format as the regolith's), the conductivity `sinter_k_cond` (default 2 W m⁻¹ K⁻¹) and the roughness `sinter_rms` (default: the regolith's `rms`). By default the hottest layer is tested; use `sinter_test="surface"` for the top layer. The rock has no shadow-hiding surge. With `melt_T` also set, melting is tested on the rock where the regolith has sintered, which melts less easily because it conducts heat away from its hottest layer.
-
-### Melt
-
-Set `melt_T` in K to specify the temperature of the solidus. Disk points with facet-mean temperature exceeding this chosen temperature will be replaced with the melt. By default the hottest layer in the column sets the threshold. Use `melt_test="surface"` to check the top layer only, or `melt_replace=False` to report melt fractions only without the replacement.
+## Space weathering, sintering, and melting
 
 ### Space weathering
 
-Set `weathering_fraction` to darken the regolith with an agent in particles much smaller than the wavelength, such as nanophase iron or fine graphite ([Hapke 2001](https://doi.org/10.1029/2000JE001338)). The fraction is the volume of the agent per volume of grains. `weathering_file` is a table of the agent's optical constants (see below), and `weathering_site` sets where the agent sits:
+Set `weathering_fraction` to darken the regolith with an agent much smaller than the wavelength, such as nanophase iron or fine graphite ([Hapke 2001](https://doi.org/10.1029/2000JE001338)). The fraction is the volume of the agent per volume of grains. `weathering_file` is a table of the weathering agent's optical constants (see below), and `weathering_site` sets where the agent sits:
 
-- `"inside"` (default): inside the grains. The single-scattering albedo falls toward the grain's surface reflection, and the extinction length stays. Set `grain_size` in µm, the mean path of light through a grain, which is about its diameter. `grain_n` is the refractive index of the grains (default 1.6).
-- `"between"`: as separate fines between the grains. Their absorption is added to the medium, so the albedo and the extinction length both fall. The fines fill `1 - porosity` of the regolith.
+- `"inside"` (default): inside the grains. The single-scattering albedo falls toward the grain's surface reflection, and the extinction length stays. Set `grain_size` in µm, the mean path of light through a grain, which is about its diameter. `grain_n` is the refractive index of the grains (default 1.6). There's no consistency check that these values match the values used to generate the optics table; that's on the user. Recommended for nanophase iron.
+- `"between"`: as separate fines between the grains. Their absorption is added to the medium, so the albedo and the extinction length both fall. The fines fill `1 - porosity` of the regolith. Recommended for graphite.
 
-The setup above downloads the optical constants of iron and graphite into `optical_constants/`; SOILEH itself does not include any. For another agent, the file needs wavelength in microns, n and k on each row; any other line is skipped, so a record of the [refractiveindex.info database](https://refractiveindex.info) (public domain) can be used as it is downloaded. The two files are from the tables of [Querry (1985)](https://apps.dtic.mil/sti/citations/ADA158623):
+The quick start setup above downloads the optical constants of iron and graphite into `optical_constants/`; SOILEH itself does not include any. For another agent, the file needs wavelength in microns, n and k on each row; any other line is skipped. Files from the [refractiveindex.info database](https://refractiveindex.info) (public domain) can be used as it is downloaded. The two files are from the tables of [Querry (1985)](https://apps.dtic.mil/sti/citations/ADA158623):
 
 - iron: [page](https://refractiveindex.info/?shelf=main&book=Fe&page=Querry), [file](https://raw.githubusercontent.com/polyanskiy/refractiveindex.info-database/main/database/data/main/Fe/nk/Querry.yml)
 - graphite: [file](https://raw.githubusercontent.com/polyanskiy/refractiveindex.info-database/main/database/data/main/C/nk/Querry-DixonKS2.yml)
@@ -191,19 +186,28 @@ params.update(
 
 These tables cover 0.21–55.6 µm, and SOILEH holds the end values beyond them with a warning.
 
+### Sintering
+
+SOILEH allows for welding the regolith into rock where it is hot enough. Set `sinter_T` in K to specify the threshold temperature. Disk points whose mean column exceeds this temperature are solved again with separate optical properties, conductivity, and roughness. Set them by `sinter_optics_file` (same format as the regolith's), `sinter_k_cond` (default 2 W m⁻¹ K⁻¹), and `sinter_rms` (default: the regolith's `rms`). By default the hottest layer in the column sets the threshold. Use `sinter_test="surface"` to check the top layer only. The rock has no shadow-hiding surge. 
+
+### Melt
+
+Similar to sintering, SOILEH allows for melting the surface where it is hot enough. Set `melt_T` in K to specify the temperature of the solidus. Disk points exceeding this chosen temperature will be replaced with the melt. By default the hottest layer in the column sets the threshold. Use `melt_test="surface"` to check the top layer only, or `melt_replace=False` to report melt fractions only without the replacement. With `sinter_T` also set, melting is tested after sintering; rocks usually melt less easily because it conducts heat away from its hottest layer more efficiently.
+
+
 ## Reading results
 
 `run_soileh` returns a dictionary. Spectral flux ratios are dimensionless. Multiply by $10^6$ for ppm.
 
 | Key | Contents |
 |---|---|
-| `lam`, `dlam` | Wavelength centres and bin widths in µm |
+| `lam`, `dlam` | Wavelength centers and bin widths in µm |
 | `depth`, `depth_thermal`, `depth_reflected` | Total, thermal and reflected eclipse spectra |
 | `Tb`, `Tb_thermal` | Brightness temperatures in K from total and thermal light |
 | `A_g`, `A_s`, `A_B` | Geometric, spherical and Bond albedo when requested |
 | `z`, `disk_points` | Layer depths in metres and solutions at individual disk points |
 | `phase_curve` | Phase angles and spectra, including `flux_ratio_thermal` and `flux_ratio_reflected`, when requested |
 
-Set `out_prefix="run"` to save files. The [writer](soileh_source/write.py) records parameters and input hashes in `run_metadata.json`, temperature profiles in `run_Tprofiles.txt` and column data in `run_columns.npz`. Depending on the requested calculations, it also writes `run_spectrum.txt`, `run_albedo.txt`, `run_phase_curve.txt` and layer contributions in `run_contributions.npz` (`return_contributions=True`).
+Set `out_prefix` to a non-empty string (e.g. `run`) to save files. The [writer](soileh_source/write.py) records parameters and input hashes in `run_metadata.json`, temperature profiles in `run_Tprofiles.txt` and column data in `run_columns.npz`. Depending on the requested calculations, it also writes `run_spectrum.txt`, `run_albedo.txt`, `run_phase_curve.txt` and layer contributions in `run_contributions.npz` (`return_contributions=True`).
 
-For scientific use, make sure to perform a sensitivity test to e.g. wavelength coverage, vertical resolution, disk sampling and facet sampling. Note that each facet has a steady-state, one-dimensional subsurface column that are coupled radiatively at the top only. The model omits lateral conduction, time-dependent heating, and (very thin) atmospheric transport. Use at your own risk.
+For scientific use, make sure to perform a sensitivity test to e.g. wavelength coverage, vertical resolution, disk sampling, and facet sampling to make sure enough points are used. Note that each facet has a steady-state, one-dimensional subsurface column that are coupled radiatively at the top only. The model omits lateral conduction, time-dependent heating, and (very thin) atmospheric transport. Use at your own risk.
