@@ -38,6 +38,7 @@ The shadow-hiding surge is normalized (`shoe_conserve = True`, the default) and 
 ## Regolith optics
 
 - **The extinction length is not measured.** The reflectance of a thick powder gives ω\* only: it fixes the product of the absorption coefficient and δ\*, so δ\* has to come from the size of the grains, their packing and how far forward they scatter. Taken from the grain size alone, δ\* = 4r/(3φ) for grains of radius r at filling factor φ, it is the same at every wavelength, which assumes that light leaves a grain in all directions alike. This is mostly true for irregular grains (Lin et al. 2025). Grains that scatter forward like spheres (asymmetry parameter g = 0.65) have a δ\* 2–3 times longer in starlight than in the thermal infrared: the eclipse depth then changes by up to 2% at 2–5 µm, and falls by 2% (basalt) to 8% (dunite, granite) at 15 µm. δ\* also goes as 1/φ, which is rarely known.
+- **δ\* and `k_cond` are degenerate.** Multiplying every extinction length and the conductivity by the same factor stretches the column in depth and changes no temperature or spectrum. A spectrum therefore constrains their ratio at most. Likewise, for weathering inside the grains only the product of `weathering_fraction` and `grain_size` matters.
 - **`porosity`, `grain_size` and `k_cond` are separate inputs.** Nothing checks them against the grains that the optics table's δ\* was made for, unless `porosity` and `grain_size` are read from the table (`"file"`). The conductivity does not follow from either.
 
 ## Physics that is not in the model
@@ -56,6 +57,8 @@ The shadow-hiding surge is normalized (`shoe_conserve = True`, the default) and 
   disk up to 120° and within 0.6% beyond in thermal light. Reflected light of a rough surface under a point star is off
   by up to 2.6% at 160–175° (0.7% under the stellar disk). Where melt reaches the terminator, a thin crescent keeps the
   disk's rings, and where the horizon leaves one or two rings of a sintered or molten cap in sight, those carry it alone.
+  A thin crescent that shares the rings of a thicker one differs from the same angle asked for alone by up to 0.2% in
+  thermal light (4% in the reflected light of a rough surface under a point star).
 - **Stellar disk and twilight zone.** With `soft_shadows`, the star is 2 × 3 sources and the twilight zone past the
   terminator is 4 rings, whatever `n_mu` is. For a star of angular radius 11° and a smooth surface, the thermal light
   against 16 × 24 sources and 24 rings is within 0.1% up to a phase angle of 90°, −0.7% at 150°, −1% at 170° and +5% at

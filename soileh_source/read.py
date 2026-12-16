@@ -99,21 +99,39 @@ def read_optical_constants(path, lam):
 
 def read_table_properties(path):
     """
-    reads what an optics table says of its grains in its comment lines, as a dict: porosity, and grain_size [um]; None
+    reads what an optics table says of itself in its comment lines, as a dict: porosity and grain_size [um] of its grains,
+    and inversion, the column solver that its omega* was inverted from a reflectance for, "exact" or "two-stream"; None
     where the table doesn't give one
-    a comment line gives them as name = number, e.g. "# porosity = 0.7, grain_size = 40"; the last one counts
+    a comment line gives them as name = value, e.g. "# porosity = 0.7, grain_size = 40" or "# inversion = exact"; the
+    last one counts
     """
 
-    properties = dict(porosity=None, grain_size=None)
+    properties = dict(porosity=None, grain_size=None, inversion=None)
     with open(path, errors="replace") as file:
         for line in file:
             if line.lstrip().startswith("#"):
-                for name in properties:
+                for name in ("porosity", "grain_size"):
                     found = re.search(rf"\b{name}\s*=\s*([-+]?[0-9.]+(?:[eE][-+]?[0-9]+)?)", line)
                     if found:
                         properties[name] = float(found.group(1))
+                found = re.search(r"\binversion\s*=\s*(exact|two-stream)\b", line)
+                if found:
+                    properties["inversion"] = found.group(1)
 
     return properties
+
+
+def check_inversion(path, exact_angles):
+    """
+    warns if the optics table at path says that its omega* was inverted from a reflectance for the other column solver
+    than the one in use: the column would then not return the reflectance that was measured
+    """
+
+    inversion = read_table_properties(path)["inversion"]
+    solver = "exact" if exact_angles else "two-stream"
+    if inversion is not None and inversion != solver:
+        warnings.warn(f"{path} gives omega* inverted for the {inversion} column, and exact_angles = {bool(exact_angles)} "
+                      f"solves the {solver} one")
 
 
 def read_regolith_optics(path, lam):

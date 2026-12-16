@@ -204,17 +204,26 @@ def is_backscatter_on(params):
     return bool(params["phase_b"] or params["cboe_B0"] or surge)
 
 
-def calculate_eclipse_geometry(params):
-    """ returns alpha, by default at first contact, sin(alpha) = (R_star + R_planet) / a, and theta_star """
+def calculate_contact_angle(params):
+    """ returns the phase angle [rad] at first contact of the eclipse, sin(alpha) = (R_star + R_planet) / a; the orbit's alone """
 
     R_star, R_planet, a = params["Rstar"] * pc.R_SUN, params["Rp"] * pc.R_EARTH, params["a"] * pc.AU
 
+    return np.arcsin(min((R_star + R_planet) / a, 1.0))
+
+
+def calculate_eclipse_geometry(params):
+    """
+    returns alpha, the phase angle [rad] of the eclipse spectrum's reflected light, by default at first contact
+    (calculate_contact_angle), else eclipse_phase_angle; and theta_star, the angular radius of the star [rad]
+    """
+
     if params["eclipse_phase_angle"] is None:
-        alpha = np.arcsin(min((R_star + R_planet) / a, 1.0))
+        alpha = calculate_contact_angle(params)
     else:
         alpha = np.radians(float(params["eclipse_phase_angle"]))
 
-    return alpha, np.arcsin(R_star / a)
+    return alpha, np.arcsin(params["Rstar"] * pc.R_SUN / (params["a"] * pc.AU))
 
 
 def build_backscatter(params, lam, omega_star, delta_star, alpha, theta_star):

@@ -104,6 +104,19 @@ def calculate_sky_albedos(disk, system, dlam):
     return dict(A_s=reflected / S / caught, A_B=float(reflected @ dlam / system.S_bol / caught), starlight_caught=float(caught))
 
 
+def calculate_effective_f(F_thermal_bol, A_B, starlight_caught, system):
+    """
+    returns f_eff, the thermal flux toward an observer over the starlight that the planet absorbs, per unit disk area,
+    (F_thermal_bol - F_int) / [(1 - A_B) starlight_caught S_bol]: 2/3 for a smooth sphere in local equilibrium at full
+    phase, whatever its albedo, and 1 for a flat disk; nan without starlight
+    F_thermal_bol: thermal flux summed over wavelength [W m^-2], a number or one per phase angle
+    """
+
+    absorbed = (1.0 - A_B) * starlight_caught * system.S_bol
+
+    return (F_thermal_bol - system.F_int) / absorbed if absorbed > 0 else F_thermal_bol * np.nan
+
+
 def calculate_albedos(disk, F_reflected, A_g_glint, system, dlam):
     """
     returns the albedos as a dict, the first three per wavelength: A_g geometric (zero phase, with the melt's glint
@@ -139,7 +152,7 @@ def summarize_eclipse(params, response, disk, system, F_star, alpha):
     returns the eclipse spectrum of a disk solution and its diagnostics, as a dict: depth = (Rp/R*)^2 Fp/F*, the planet's
     flux Fp [W m^-2 um^-1] and the brightness temperature Tb [K], each also for thermal light alone (_thermal; depth
     and Fp for reflected light too); beaming, the bolometric flux over a zero-albedo bare-rock dayside's; what
-    summarize_disk returns; and, if asked for, the albedos and the contributions
+    summarize_disk returns; and, if asked for, the albedos with f_eff (calculate_effective_f) and the contributions
     F_star: flux at the stellar surface [W m^-2 um^-1]; alpha: phase angle of the reflected light [rad]
     """
 
@@ -163,5 +176,6 @@ def summarize_eclipse(params, response, disk, system, F_star, alpha):
             twilight_points=disk.twilight_points)
     if params["return_albedos"]:
         summary.update(calculate_albedos(disk, F_reflected, A_g_glint, system, dlam))
+        summary["f_eff"] = float(calculate_effective_f(np.sum(F_thermal * dlam), summary["A_B"], summary["starlight_caught"], system))
 
     return summary

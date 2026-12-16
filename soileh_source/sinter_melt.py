@@ -159,38 +159,50 @@ def find_crossing(mu0, T, T_threshold, mu_start=0.0):
     return float(mu0[i] + (mu0[i + 1] - mu0[i]) * (T_threshold**4 - T[i]**4) / (T[i + 1]**4 - T[i]**4))
 
 
+def refine_edge(lower, upper, T_lower, T_upper, T_threshold, solve_tested_temperature):
+    """
+    finds the mu0 at which the tested temperature is T_threshold, between a mu0 where it is colder (lower, T_lower) and one
+    where it is hotter (upper, T_upper), by regula falsi in T^4 on extra solves of the surface; warns if it isn't found
+    within EDGE_T_TOLERANCE after N_EDGE_MAX solves
+    """
+
+    mu_edge = lower + (upper - lower) * (T_threshold**4 - T_lower**4) / (T_upper**4 - T_lower**4)
+    for _ in range(N_EDGE_MAX):
+        T_edge = solve_tested_temperature(mu_edge)
+        if abs(T_edge - T_threshold) < EDGE_T_TOLERANCE:
+            break
+        if T_edge < T_threshold:
+            lower, T_lower = mu_edge, T_edge
+        else:
+            upper, T_upper = mu_edge, T_edge
+        mu_edge = lower + (upper - lower) * (T_threshold**4 - T_lower**4) / (T_upper**4 - T_lower**4)
+    else:
+        warnings.warn(f"the edge of the cap above {T_threshold:g} K is not found to {EDGE_T_TOLERANCE} K after {N_EDGE_MAX} "
+                      f"solves: mu0 = {mu_edge:.5f} lies between {lower:.5f} ({T_lower:.2f} K) and {upper:.5f} ({T_upper:.2f} K)",
+                      column.ConvergenceWarning)
+
+    return float(mu_edge)
+
+
 def find_hot_edge(mu0, T_tested, T_threshold, solve_tested_temperature, mu_start=0.0):
     """
-    finds the edge of the cap around the substellar point where the tested temperature exceeds a threshold, by regula
-    falsi on extra solves of the surface; solve_tested_temperature(mu0) [K]; mu_start: where the surface begins
+    finds the edge of the cap around the substellar point where the tested temperature exceeds a threshold, by extra
+    solves of the surface (refine_edge); solve_tested_temperature(mu0) [K]; mu_start: where the surface begins
     """
 
     mu_edge = find_crossing(mu0, T_tested, T_threshold, mu_start)
 
-    # hot at some nodes: refine the edge between the two nodes around it
+    # hot at some nodes: the edge lies between the two nodes around it
     if mu_start < mu_edge < 1.0:
         i = np.flatnonzero(T_tested <= T_threshold).max()
-        lower, upper, T_lower, T_upper = mu0[i], mu0[i + 1], T_tested[i], T_tested[i + 1]
-        for _ in range(N_EDGE_MAX):
-            T_edge = solve_tested_temperature(mu_edge)
-            if abs(T_edge - T_threshold) < EDGE_T_TOLERANCE:
-                break
-            if T_edge < T_threshold:
-                lower, T_lower = mu_edge, T_edge
-            else:
-                upper, T_upper = mu_edge, T_edge
-            mu_edge = lower + (upper - lower) * (T_threshold**4 - T_lower**4) / (T_upper**4 - T_lower**4)
-        else:
-            warnings.warn(f"the edge of the cap above {T_threshold:g} K is not found to {EDGE_T_TOLERANCE} K after {N_EDGE_MAX} "
-                          f"solves: mu0 = {mu_edge:.5f} lies between {lower:.5f} ({T_lower:.2f} K) and {upper:.5f} ({T_upper:.2f} K)",
-                          column.ConvergenceWarning)
+        mu_edge = refine_edge(mu0[i], mu0[i + 1], T_tested[i], T_tested[i + 1], T_threshold, solve_tested_temperature)
 
-    # hot at every node: check whether the cold end of the surface is, too
+    # hot at every node: if the cold end of the surface is not, the edge lies between that end and the first node
     elif mu_edge == mu_start:
         mu_cold = max(mu_start, MU0_TERMINATOR)
         T_cold = solve_tested_temperature(mu_cold)
         if T_cold <= T_threshold:
-            mu_edge = find_crossing(np.r_[mu_cold, mu0], np.r_[T_cold, T_tested], T_threshold, mu_start)
+            mu_edge = refine_edge(mu_cold, mu0[0], T_cold, T_tested[0], T_threshold, solve_tested_temperature)
 
     return mu_edge
 

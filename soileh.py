@@ -50,6 +50,7 @@ def run_soileh(params, response=None, verbose=True, check_response=True, sintere
     = (Rp/R*)^2 Fp/F* with depth_thermal and depth_reflected, the planet's flux Fp [W m^-2 um^-1], Tb [K] and the albedos;
     disk_points, the solved columns of each disk point; and "eclipse" and "phase_curve", the two solutions of the disk,
     each with its own lighting and diagnostics (None if not asked for)
+    alpha: phase angle [rad] of the eclipse spectrum's reflected light; alpha_contact: that of first contact, the orbit's alone
     response: a RegolithResponse to reuse between models with the same optics, grids and column parameters; build it from
     the optics after weathering (weathering.weather_optics)
     check_response: False accepts a response built from something else, e.g. optics that are not in a file; the optics
@@ -90,6 +91,7 @@ def solve_planet(params, response, verbose, check_response, sintered_response):
     elif response is not None and not check_response:
         omega_star, delta_star = response.omega_star, response.delta_star
     else:
+        read.check_inversion(params["optics_file"], params["exact_angles"])
         omega_star, delta_star = read.read_regolith_optics(params["optics_file"], lam)
         omega_star, delta_star = weathering.weather_optics(params, lam, omega_star, delta_star)
 
@@ -142,16 +144,20 @@ def solve_planet(params, response, verbose, check_response, sintered_response):
             observed_phases = phase_curve.calculate_phase_curve(params, response, phase_disk, system, F_star, regolith.phases,
                                                                 exit_response=exit_response, theta_star=theta_star)
             observed_phases.update(observables.summarize_disk(phase_disk, system, dlam, return_albedos=params["return_albedos"]))
+            if params["return_albedos"]:
+                observed_phases["f_eff"] = observables.calculate_effective_f(
+                    observed_phases["Fp_thermal"] @ dlam, observed_phases["A_B"], observed_phases["starlight_caught"], system)
 
     # collect the results: what the run shares, then each solution of the disk with its own lighting and diagnostics
     out = dict(lam=lam, dlam=dlam, Fstar=F_star, ssa=omega_star, delta=delta_star, T_max=system.T_max, S_bol=system.S_bol,
-               F_int=system.F_int, z=response.z_lay, response=response, alpha=alpha, theta_star=theta_star, backscatter=backscatter,
+               F_int=system.F_int, z=response.z_lay, response=response, alpha=alpha,
+               alpha_contact=scattering.calculate_contact_angle(params), theta_star=theta_star, backscatter=backscatter,
                sintered_response=None if sintered is None else sintered.response, eclipse=None, phase_curve=observed_phases)
     if has_eclipse:
         out["eclipse"] = observables.summarize_eclipse(params, response, eclipse_disk, system, F_star, alpha)
 
     # the eclipse's results at the top level too; without an eclipse, the disk of the phase curve and no spectrum
-    out.update(dict.fromkeys(ECLIPSE_RESULTS + ("A_g", "A_obs")))
+    out.update(dict.fromkeys(ECLIPSE_RESULTS + ("A_g", "A_obs", "f_eff")))
     if has_eclipse:
         out.update(out["eclipse"])
     else:
@@ -177,6 +183,7 @@ def build_sintered_surface(params, lam, dlam, alpha, theta_star, sintered_respon
     if sintered_response is not None and not check_response:
         omega_star, delta_star = sintered_response.omega_star, sintered_response.delta_star
     else:
+        read.check_inversion(rock["optics_file"], rock["exact_angles"])
         omega_star, delta_star = read.read_regolith_optics(rock["optics_file"], lam)
     if sintered_response is None:
         sintered_response = column.build_regolith_response(rock, lam, dlam, omega_star, delta_star)

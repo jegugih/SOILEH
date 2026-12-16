@@ -355,7 +355,8 @@ def make_metadata(params, out):
                         ring_nodes=phase_curve.N_RING_NODES, disk_radii=stellar_disk.N_DISK_RADII,
                         disk_angles=stellar_disk.N_DISK_ANGLES, shadow_levels=facets.N_SHADOW_LEVELS,
                         twilight_rings=disk.N_TWILIGHT_RINGS),
-        star_radius_deg=np.degrees(out["theta_star"]), eclipse=None, phase_curve=None)
+        star_radius_deg=np.degrees(out["theta_star"]), first_contact_deg=np.degrees(out["alpha_contact"]), eclipse=None,
+        phase_curve=None)
     if out["sintered_response"] is not None:
         rock = out["sintered_response"]
         metadata["inputs"]["sinter_optics"] = dict(file=params["sinter_optics_file"], sha256=hash_file(params["sinter_optics_file"]),
