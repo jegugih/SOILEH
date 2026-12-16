@@ -37,6 +37,19 @@ The shadow-hiding surge is normalized (`shoe_conserve = True`, the default) and 
   or below what the grain's surface reflects (0.106 for `grain_n` = 1.6), no amount of the agent darkens it further:
   13.8–15.8 µm for the basalt powder, nowhere for the granite.
 
+## Regolith optics
+
+- **The extinction length is not measured.** The reflectance of a thick powder gives ω\* only: it fixes the product of
+  the absorption coefficient and δ\*, so δ\* has to come from the size of the grains, their packing and how far forward
+  they scatter. Taken from the grain size alone, δ\* = 4r/(3φ) for grains of radius r at filling factor φ, it is the same
+  at every wavelength, which assumes that light leaves a grain in all directions alike once diffraction is set apart.
+  Irregular grains are close to that (Lin et al. 2025). Grains that scatter forward as clear spheres do, an extreme, have
+  a δ\* 2–3 times longer in starlight than in the thermal infrared: the eclipse depth then changes by up to 2% at
+  2–5 µm, and falls by 2% (basalt) to 8% (dunite, granite) at 15 µm. δ\* also goes as 1/φ, which is rarely known.
+- **`porosity`, `grain_size` and `k_cond` are separate inputs.** Nothing checks them against the grains that the optics
+  table's δ\* was made for, unless `porosity` and `grain_size` are read from the table (`"file"`). The conductivity does
+  not follow from either.
+
 ## Physics that is not in the model
 
 - **Heat moves vertically only.** No lateral conduction between facets or between disk points, and no heat carried by melt.
