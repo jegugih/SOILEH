@@ -40,9 +40,13 @@ class PhaseGeometry:
 
 def prepare_phases(params, lam, backscatter, theta_star):
     """
-    returns the PhaseGeometry of params["phase_curve_angles"]; the disk points take it when they are solved
-    (disk_point.solve_disk_point), and keep what each ring sends to every alpha
+    returns the PhaseGeometry of params["phase_curve_angles"], None without them; the disk points take it when they are
+    solved (disk_point.solve_disk_point), and keep what each ring sends to every alpha
+    backscatter: the corrections to the reflected light of the surface that the points are of (scattering.build_backscatter)
     """
+
+    if params["phase_curve_angles"] is None:
+        return None
 
     alpha = np.radians(np.atleast_1d(np.asarray(params["phase_curve_angles"], dtype=float)))
     if not np.all((alpha >= 0) & (alpha <= np.pi)):
@@ -63,7 +67,7 @@ def pick_ring_flux(point):
     """ returns the thermal and the reflected flux of a ring of regolith toward each phase angle, (a, l) each, as its point kept it """
 
     if "ring_flux" not in point:
-        raise ValueError("the disk points were solved without the phase angles; pass phases to disk.solve_disk")
+        raise ValueError("the disk points were solved without the phase angles; pass seen_at_phases=True to disk.solve_disk")
 
     return point["ring_flux"]
 

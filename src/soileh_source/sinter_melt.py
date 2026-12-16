@@ -31,6 +31,11 @@ def calculate_fresnel_reflectance(mu, n):
     """ returns the unpolarized Fresnel reflectance of a smooth dielectric at incidence cosine mu """
 
     mu = np.clip(np.asarray(mu, dtype=float), 0.0, 1.0)
+
+    # n = 1 is no interface, and the formulas below give 0 / 0 at grazing incidence
+    if n == 1:
+        return np.zeros(mu.shape)
+
     mu_inside = np.sqrt(1.0 - (1.0 - mu**2) / n**2)
 
     R_perpendicular = ((mu - n * mu_inside) / (mu + n * mu_inside))**2

@@ -227,9 +227,11 @@ def write_columns(prefix, out):
     for i, point in enumerate(out["disk_points"]):
         arrays.update({f"{name_in_file}_{i}": point[name] for name_in_file, name in SAVED_COLUMN_ARRAYS.items()})
 
-        # the depths of a point of sintered rock, which are not z_um
+        # the depths and the facets of a point of sintered rock, which are not the regolith's
         if "z" in point:
-            arrays[f"z_um_{i}"] = point["z"] * 1e6
+            rock_grid = point["facet_grid"]
+            arrays.update({f"z_um_{i}": point["z"] * 1e6, f"theta_deg_{i}": np.degrees(rock_grid.theta),
+                           f"v_theta_{i}": rock_grid.exchange_fraction, f"p_theta_{i}": rock_grid.theta_weight})
     np.savez_compressed(prefix + "_columns.npz", **arrays)
 
 

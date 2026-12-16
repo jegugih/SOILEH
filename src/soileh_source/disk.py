@@ -27,6 +27,8 @@ class RegolithSurface:
                             and for a phase curve; None if nobody looks through the exit nodes
         backscatter, backscatter_zero_phase     its corrections to the reflected light (scattering.build_backscatter_for_run)
         rms                 its roughness: one-directional RMS slope [deg]
+        phases              the phase angles of a phase curve with its scattering at each (phase_curve.prepare_phases);
+                            None without a phase curve
     """
 
     response: object
@@ -34,6 +36,7 @@ class RegolithSurface:
     backscatter: Optional[dict]
     backscatter_zero_phase: Optional[dict]
     rms: float
+    phases: Optional[object] = None
 
 
 @dataclass
@@ -61,15 +64,15 @@ class DiskSolution:
     twilight_points: list = field(default_factory=list)
 
 
-def solve_disk(params, regolith, system, lighting, *, theta_star, sintered=None, phases=None, seen_at_eclipse=True,
+def solve_disk(params, regolith, system, lighting, *, theta_star, sintered=None, seen_at_eclipse=True, seen_at_phases=False,
                map_points=map):
     """
     solves the disk points for one Lighting, then replaces those too hot to stay regolith by sintered rock and by melt;
     returns a DiskSolution
     regolith, sintered: the loose regolith and the rock it sinters into (RegolithSurface); sintered is None without sinter_T
     system: the starlight and the internal heat (observables.PlanetSystem); theta_star: angular radius of the star [rad]
-    phases: the phase angles of a phase curve that looks at these points (phase_curve.PhaseGeometry)
     seen_at_eclipse: False leaves out what only the eclipse spectrum needs, the intensities at zero phase and the contributions
+    seen_at_phases: True keeps what each point sends toward the phase angles of a phase curve, with its surface's phases
     map_points: applies a function to several mu0, e.g. the map of a thread pool
     """
 
@@ -85,7 +88,8 @@ def solve_disk(params, regolith, system, lighting, *, theta_star, sintered=None,
             return disk_point.solve_disk_point(
                 surface.response, facet_grid, mu0, system.S, F_int=system.F_int, rerad=params["rerad"],
                 backscatter=surface.backscatter, backscatter_zero_phase=surface.backscatter_zero_phase,
-                exit_response=surface.exit_response, phases=phases, return_intensity=seen_at_eclipse,
+                exit_response=surface.exit_response, phases=surface.phases if seen_at_phases else None,
+                return_intensity=seen_at_eclipse,
                 return_albedos=params["return_albedos"],
                 return_contributions=params["return_contributions"] and seen_at_eclipse)
 
@@ -93,14 +97,14 @@ def solve_disk(params, regolith, system, lighting, *, theta_star, sintered=None,
 
     facet_grid, solve_regolith = build_solver(regolith)
 
-    # a point of rock keeps its own depths, which are not the regolith's
+    # a point of rock keeps its own depths and facets, which are not the regolith's
     solve_sintered = None
     if sintered is not None:
-        _, solve_rock = build_solver(sintered)
+        rock_facet_grid, solve_rock = build_solver(sintered)
 
         def solve_sintered(mu0):
             """ solves a disk point of sintered rock with stellar zenith cosine mu0 """
-            return dict(solve_rock(mu0), sintered=True, z=sintered.response.z_lay)
+            return dict(solve_rock(mu0), sintered=True, z=sintered.response.z_lay, facet_grid=rock_facet_grid)
 
     mu, mu_weight = grids.make_gauss_nodes(params["n_mu"])
     points = list(map_points(solve_regolith, mu))

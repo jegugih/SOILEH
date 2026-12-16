@@ -2,6 +2,8 @@
 
 from typing import NamedTuple
 
+import numpy as np
+
 PARAMS = dict(                # units and meaning beside each
     stellar_file=None,        # col 1 wavelength [um], col 2 F_lambda at the stellar surface
     stellar_flux_scale=1e-6,  # col 2 -> W m^-2 um^-1
@@ -99,8 +101,8 @@ def pick_light_options(params):
         if not any(params[name] is choice for choice in (True, False)) and params[name] != "auto":
             raise ValueError(f"{name} must be True, False or 'auto', not {params[name]!r}")
 
-    # a smooth surface has no facets to tell apart
-    rough = params["rms"] > 0
+    # a smooth surface has no facets to tell apart; the sintered rock may be rough where the regolith is not
+    rough = params["rms"] > 0 or (params["sinter_T"] is not None and list_sintered_parameters(params)["rms"] > 0)
     eclipse = tuple(params[name] is True for name in ("lit_sky_fractions", "soft_shadows"))
     phase = tuple(params[name] is not False for name in ("lit_sky_fractions", "soft_shadows"))
 
@@ -155,6 +157,8 @@ def check_parameters(params):
         raise ValueError(f"melt_test must be 'column' or 'surface', not {params['melt_test']!r}")
     if not params["return_eclipse"] and params["phase_curve_angles"] is None:
         raise ValueError("return_eclipse = False leaves nothing to calculate without phase_curve_angles")
+    if params["phase_curve_angles"] is not None and np.size(params["phase_curve_angles"]) == 0:
+        raise ValueError("phase_curve_angles has no angles; None turns the phase curve off")
 
     # sintering needs the optics of the rock, and happens below the solidus
     if params["sinter_test"] not in ("column", "surface"):
