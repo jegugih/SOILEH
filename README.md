@@ -77,7 +77,7 @@ for key in ("depth", "depth_thermal", "depth_reflected"):
     print(f"{key}: {1e6 * out[key][i]:.3f} ppm")
 ```
 
-For these inputs, expect about **110.24 ppm at 15.13 µm**, including 0.07 ppm of reflected light. (Note: this is a single wavelength bin. To compare with broadband photometry, integrate the planetary and stellar spectra separately with the appropriate weighting for the instrument, then take their ratio.)
+For these inputs, expect about **109.36 ppm at 15.13 µm**, including 0.07 ppm of reflected light. (Note: this is a single wavelength bin. To compare with broadband photometry, integrate the planetary and stellar spectra separately with the appropriate weighting for the instrument, then take their ratio.)
 
 If the example runs slowly, try limiting the threads used by your numerical libraries. SOILEH’s `n_threads` distributes disk points independently of these libraries.
 
@@ -141,10 +141,10 @@ Start with a copy of [`soileh.PARAMS`](soileh_source/parameters.py), which conta
 | `k_cond`, `T_int` | Thermal conductivity in W m⁻¹ K⁻¹ and internal effective temperature in K |
 | `rms` | One-directional RMS slope in degrees. Zero gives a smooth sphere |
 | `rerad` | Allow radiative exchange between facets |
-| `exact_angles` | Use the angular solution for isotropic scattering. The default uses two streams |
+| `exact_angles` | Use the angular solution for isotropic scattering (default). `False` uses two streams |
 | `lam_min`, `lam_max`, `n_lam` | Logarithmic wavelength grid, by default 1,600 bins from 0.2 to 200 µm |
 | `n_mu`, `n_theta`, `n_phi` | Resolution of the planetary disk, facet tilt and facet azimuth |
-| `n_layers`, `z_max_mult` | Vertical resolution and depth. Set both to `None` for automatic selection |
+| `n_layers`, `z_max_mult` | Vertical resolution and depth. `None` (default) selects them automatically |
 | `strict` | Raise an error on convergence warnings or temperatures outside the tabulated range |
 | `blackbody` | Shortcut for a reference smooth blackbody rock with no temperature gradient if `True`.     |
 

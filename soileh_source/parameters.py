@@ -34,9 +34,11 @@ PARAMS = dict(                # units and meaning beside each
     grain_n=1.6,              # refractive index of the grains, for weathering inside them
 
     lam_min=0.2, lam_max=200.0, n_lam=1600,          # [um], log-spaced
-    n_layers=80, dz_top_frac=0.05, z_max_mult=10.0,  # depth grid; z_max_mult = None: deep enough for diffuse light at every wavelength;
-                                                     # n_layers = None: fine enough for that depth and the brightest omega*, 80 to 320
-    exact_angles=False,       # column radiation exact in angle (isotropic scattering) instead of two-stream; ~2 s more per response
+    n_layers=None, dz_top_frac=0.05, z_max_mult=None,  # depth grid; z_max_mult = None: deep enough for diffuse light at every
+                                                       # wavelength, or the depth in units of the largest delta*; n_layers = None:
+                                                       # fine enough for that depth and the brightest omega*, 80 to 320, or their number
+    exact_angles=True,        # column radiation exact in angle (isotropic scattering); False: two-stream, ~2 s less per response,
+                              # with what is seen off the energy balance by several %
     n_mu=7, n_theta=8, n_phi=8,                      # disk nodes, facet tilt and azimuth bins
     n_threads=None,           # disk points solved at once, in threads; None = n_mu, up to the number of cores
 
