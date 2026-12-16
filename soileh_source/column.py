@@ -514,11 +514,12 @@ class RegolithResponse:
         """
         solves radiative heating(T) + heating + K_cond T = 0 for every column at once with Newton's method
         heating: from the starlight, other facets and the interior [W m^-2], (i, n); T_guess [K], (i, n)
-        return_residual: also returns the largest residual left, relative to the column's total heating
+        return_residual: also returns the largest residual left in any column, relative to the column's total heating
         """
 
         T_lay, total_heating = T_guess.copy(), heating.sum(axis=0)
         n_broken, max_residual = np.count_nonzero(~np.isfinite(total_heating)), 0.0
+        relative_residual = np.zeros(total_heating.size)                 # of each column, as it stood when the column was left
 
         # an unheated column has no equilibrium above the table's floor, so it keeps its guess
         active = np.flatnonzero(total_heating > 0)
@@ -532,8 +533,8 @@ class RegolithResponse:
             broken = ~np.isfinite(largest)
             unconverged = ~(largest < NEWTON_TOLERANCE * total_heating[active]) & ~broken
             n_broken += np.count_nonzero(broken)
-            if not broken.all():
-                max_residual = float(np.max(largest[~broken] / total_heating[active][~broken]))
+            relative_residual[active] = np.where(broken, 0.0, largest / total_heating[active])
+            max_residual = float(relative_residual.max(initial=0.0))
             if not unconverged.any():
                 break
             active, residual = active[unconverged], residual[:, unconverged]

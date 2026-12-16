@@ -22,7 +22,7 @@ The shadow-hiding surge is normalized (`shoe_conserve = True`, the default) and 
 ## Sintering and melt
 
 - **Tested on the mean of the facets.** A disk point sinters or melts only when the *mean* temperature profile averaged over facets exceeds the threshold. Facets hotter than the mean can exceed it at disk points that stay un-sintered/un-molten.
-- **Which mean.** By default the facets are averaged by what the star sees of each (`facet_mean = "visible"`), so the facets that face the star count most. On a rough powder (RMS 20°) that mean is 500 K hotter than the mean by area (`facet_mean = "area"`) next to the terminator, 200 K at μ0 = 0.3 and 6 K under the star. With `sinter_T` = 1000 K the whole dayside sinters by the default and 70% of it by area, while the eclipse depth changes by 1% or less. The surface coverage is therefore much less certain than the spectrum. `area_above` in the sintering and melt diagnostics gives the share of the facet area above the threshold at each disk point.
+- **Which mean.** By default the facets are averaged by area (`facet_mean = "area"`). Averaged by what the star sees of each (`facet_mean = "visible"`), the facets that face the star count most: on a rough powder (RMS 20°) that mean is 500 K hotter next to the terminator, 200 K at μ0 = 0.3 and 6 K under the star. With `sinter_T` = 1000 K, 70% of the dayside sinters by area and all of it by the visible mean, while the eclipse depth changes by 1% or less. The surface coverage is therefore much less certain than the spectrum. `area_above` in the sintering and melt diagnostics gives the share of the facet area above the threshold at each disk point.
 - **Surfaces are not mixed** within a disk point: one material per ring of the disk. You could in theory have a sintered layer below an unsintered layer, and this code doesn't do that.
 - **The melt is flat (no roughness), opaque and isothermal.** It mirrors a point star: the glint is on or off, with no finite stellar disk and no roughness. 
 - **Contributions.** Sintered rock has its own layers, so its emission is counted in `emission_sintered`, not by layer.
@@ -56,11 +56,5 @@ The shadow-hiding surge is normalized (`shoe_conserve = True`, the default) and 
   against 16 × 24 sources and 24 rings is within 0.1% up to a phase angle of 90°, −0.6% at 150°, −2% at 170° and +5% at
   180° (0.02 ppm at 15 µm). The numbers are `N_DISK_RADII` and `N_DISK_ANGLES` in `stellar_disk.py` and
   `N_TWILIGHT_RINGS` in `disk.py`, not parameters.
-- **Stellar spectrum.** The spectrum is taken as constant within each interval of the stellar file, at the mean of its two
-  ends. The total is conserved. Where the file is no finer than the wavelength grid, single bins differ from a linear
-  interpolation by 0.1% typically and up to 1% at 1–18 µm, and by more in the narrow lines of the blue. Sums over bands of
-  several bins are within 0.01%.
-- **`newton_residual`** is the largest residual among the columns that converged last, not among all columns. Every column
-  is below the tolerance (1e-7 of its heating) unless a `ConvergenceWarning` says otherwise.
 - **Memory of the two-stream solve.** It builds dense matrices for all wavelengths at once, 8 `n_lam` (2 `n_layers` + 2)²
   bytes: 4.9 GiB for 1,600 wavelengths and 320 layers. `exact_angles = True` works through the wavelengths in blocks.

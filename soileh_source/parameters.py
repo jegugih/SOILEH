@@ -61,8 +61,9 @@ PARAMS = dict(                # units and meaning beside each
     sinter_k_cond=2.0,        # [W m^-1 K^-1] conductivity of the rock
     sinter_rms=None,          # [deg] roughness of the rock, which holds no facet temperatures below about a cm; None = rms
 
-    facet_mean="visible",     # how the facets of a disk point are averaged into the profile that sinter_T and melt_T test:
-                              # "visible": by what the star sees of each, so that star-facing facets count most; "area": by area
+    facet_mean="area",        # how the facets of a disk point are averaged into the profile that sinter_T and melt_T test:
+                              # "area": by their true area; "visible": by what the star sees of each, so that star-facing
+                              # facets count most
 
     melt_T=None,              # [K] solidus; disk points whose regolith exceeds it become melt or glass; None = off
     melt_test="column",       # what must exceed melt_T: "column" (hottest layer) or "surface" (top layer), facet-mean profile

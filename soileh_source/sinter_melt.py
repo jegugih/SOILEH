@@ -112,17 +112,17 @@ def solve_melt_point(response, mu0, S, F_int, n, *, return_albedos=False):
 
 
 # ---------------------------------------------------------------- extent of a cap
-def calculate_mean_profile(point, facet_mean="visible"):
+def calculate_mean_profile(point, facet_mean="area"):
     """
-    returns T(z) [K] of a disk point, averaged over its facets: "visible", by what the observer in line with the star
-    sees of each, so that the facets that face the star count most; or "area", by their true area, with the shade that
-    nothing heats, which has no columns, at 0 K
+    returns T(z) [K] of a disk point, averaged over its facets: "area", by their true area, with the shade that nothing
+    heats, which has no columns, at 0 K; or "visible", by what the observer in line with the star sees of each, so that
+    the facets that face the star count most
     """
 
-    if facet_mean == "area":
-        return point["T"] @ point["area"] / point["area_ratio"]
+    if facet_mean == "visible":
+        return point["T"] @ point["visible_weight"]
 
-    return point["T"] @ point["visible_weight"]
+    return point["T"] @ point["area"] / point["area_ratio"]
 
 
 def calculate_hot_share(point, T_threshold, test):
@@ -227,7 +227,7 @@ def make_zone_nodes(edges, n_mu):
             np.concatenate([(edges[zone + 1] - edges[zone]) * weight for zone in zones]), np.repeat(zones, n_mu))
 
 
-def examine_surface(mu, points, solve_surface, T_threshold, test, name, facet_mean="visible"):
+def examine_surface(mu, points, solve_surface, T_threshold, test, name, facet_mean="area"):
     """
     looks for the cap where a surface exceeds a threshold, and returns what the diagnostics keep of it, as a dict: the
     mu0 tested, the nodes and the substellar point, the top and the hottest temperature of the facet-mean profile at
@@ -343,10 +343,11 @@ def summarize_melt(params, response, tested, mu, zone, disk_points, *, S, F_int)
         return calculate_melt_temperature(response.lam, response.dlam, mu0, S, F_int, n)
 
     # the share above the solidus by each test: from the edge found for the test in use, and for the other from the
-    # temperatures at the nodes, an estimate
+    # temperatures at the nodes, an estimate; the top layer is never hotter than the hottest, so its share is no larger
     f_above = dict(surface=1.0 - find_crossing(tested["mu"], tested["T_surface"], T_solidus, mu_start),
                    column=1.0 - find_crossing(tested["mu"], tested["T_hottest"], T_solidus, mu_start))
     f_above[test] = 1.0 - mu_edge
+    f_above["surface" if test == "column" else "column"] = (min if test == "column" else max)(f_above["surface"], f_above["column"])
     mu_liquid = find_liquid_edge(mu_edge, T_solidus, calculate_temperature) if is_replaced else 1.0
 
     return dict(T_solidus=T_solidus, n=n, test=test, facet_mean=params["facet_mean"], tested_rock=tested["tested_rock"],

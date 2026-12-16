@@ -33,17 +33,25 @@ def read_table(path, n_columns=2):
 
 
 def read_stellar_flux(path, lam_edges, flux_scale=1.0):
-    """ reads F_lambda at the stellar surface and averages it over the wavelength bins, conserving energy """
+    """
+    reads F_lambda at the stellar surface and averages it over the wavelength bins, conserving energy; the spectrum is
+    linear between the rows of the file, and zero outside it
+    """
 
     table = read_table(path)
     lam_file, flux_file = table[:, 0], table[:, 1] * flux_scale
     if np.any(flux_file < 0):
         raise ValueError(f"{path}: the stellar flux is negative at {lam_file[flux_file < 0][0]:g} um")
 
-    # integrate the spectrum cumulatively, then take the difference between the bin edges
+    # integrate the spectrum cumulatively up to each row of the file
     trapezoids = 0.5 * (flux_file[1:] + flux_file[:-1]) * np.diff(lam_file)
     cumulative_flux = np.concatenate([[0.0], np.cumsum(trapezoids)])
-    flux_at_edges = np.interp(lam_edges, lam_file, cumulative_flux, left=0.0, right=cumulative_flux[-1])
+
+    # and from the row below each bin edge up to the edge, along the straight line to the next row
+    row = np.clip(np.searchsorted(lam_file, lam_edges, side="right") - 1, 0, lam_file.size - 2)
+    beyond_row = np.clip(lam_edges, lam_file[0], lam_file[-1]) - lam_file[row]
+    slope = np.diff(flux_file) / np.diff(lam_file)
+    flux_at_edges = cumulative_flux[row] + flux_file[row] * beyond_row + 0.5 * slope[row] * beyond_row**2
 
     return np.diff(flux_at_edges) / np.diff(lam_edges)
 
