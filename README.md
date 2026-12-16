@@ -146,6 +146,7 @@ Start with a copy of [`soileh.PARAMS`](soileh_source/parameters.py), which conta
 | `n_mu`, `n_theta`, `n_phi` | Resolution of the planetary disk, facet tilt and facet azimuth |
 | `n_layers`, `z_max_mult` | Vertical resolution and depth. Set both to `None` for automatic selection |
 | `strict` | Raise an error on convergence warnings or temperatures outside the tabulated range |
+| `blackbody` | Shortcut for a reference bare rock: a smooth blackbody with zero albedo, no temperature gradient with depth (infinite conductivity) and no thermal beaming. Ignores the optics file and the surface settings (`k_cond`, `rms`, weathering, sintering, melt). Off by default |
 
 ### Eclipse and phase geometry
 
