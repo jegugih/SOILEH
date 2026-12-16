@@ -4,10 +4,14 @@ from typing import NamedTuple
 
 import numpy as np
 
+BLACKBODY_DEPTH = 40.0        # optical depth of the one layer that stands for a blackbody
+
 PARAMS = dict(                # units and meaning beside each
     stellar_file=None,        # col 1 wavelength [um], col 2 F_lambda at the stellar surface
     stellar_flux_scale=1e-6,  # col 2 -> W m^-2 um^-1
     optics_file=None,         # col 1 wavelength [um], col 2 omega*, col 3 delta* [um]
+    blackbody=False,          # True: a smooth blackbody in place of the regolith: zero albedo, no temperature gradient with
+                              # depth, no beaming; the optics, the column and the surface settings are ignored
 
     Rstar=0.439,              # [R_sun]
     Rp=1.24,                  # [R_earth]
@@ -118,6 +122,17 @@ def list_sintered_parameters(params):
     return dict(params, optics_file=params["sinter_optics_file"], k_cond=params["sinter_k_cond"],
                 rms=params["rms"] if params["sinter_rms"] is None else params["sinter_rms"], shoe_B0=0.0, weathering_fraction=0.0,
                 sinter_T=None)
+
+
+def list_blackbody_parameters(params):
+    """
+    returns the parameters of a blackbody planet, for blackbody = True: a smooth surface without scattering corrections,
+    weathering, sintering or melt, on a column of one opaque layer, which has one temperature as with infinite
+    conductivity; the star, the planet, T_int, the grids of wavelength and disk and the lighting stay as they are
+    """
+
+    return dict(params, optics_file=None, rms=0.0, phase_b=0.0, shoe_B0=0.0, cboe_B0=0.0, weathering_fraction=0.0, sinter_T=None,
+                melt_T=None, exact_angles=False, n_layers=1, dz_top_frac=BLACKBODY_DEPTH, z_max_mult=BLACKBODY_DEPTH)
 
 
 def check_parameter_names(params):

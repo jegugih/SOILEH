@@ -80,7 +80,8 @@ def make_header(params, out, solution):
                      f"{params['weathering_site']} the grains")
         if params["weathering_site"] == "inside":
             weathered += f" (grain_size = {params['grain_size']:g} um, grain_n = {params['grain_n']:g})"
-    header = (f"optics = {params['optics_file']}{weathered}; star = {params['stellar_file']}; "
+    optics = "blackbody" if params["blackbody"] else params["optics_file"]
+    header = (f"optics = {optics}{weathered}; star = {params['stellar_file']}; "
               f"Rstar = {params['Rstar']} R_sun, Rp = {params['Rp']} R_earth, "
               f"a = {params['a']} AU, k_cond = {params['k_cond']} W/m/K, T_int = {params['T_int']} K, "
               f"rms = {params['rms']} deg one-directional (total {facets.convert_rms_to_total(params['rms']):.2f} deg), "

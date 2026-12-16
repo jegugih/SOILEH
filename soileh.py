@@ -33,8 +33,8 @@ from soileh_source import scattering
 from soileh_source import stellar_disk
 from soileh_source import weathering
 from soileh_source import write
-from soileh_source.parameters import (PARAMS, Lighting, check_parameter_names, check_parameters, list_sintered_parameters,
-                                      pick_light_options)
+from soileh_source.parameters import (PARAMS, Lighting, check_parameter_names, check_parameters, list_blackbody_parameters,
+                                      list_sintered_parameters, pick_light_options)
 
 # results of the eclipse spectrum that have no meaning without one, and those that describe the disk behind any result
 ECLIPSE_RESULTS = ("depth", "depth_thermal", "depth_reflected", "Fp", "Fp_thermal", "Fp_reflected", "Tb", "Tb_thermal", "beaming",
@@ -54,8 +54,13 @@ def run_soileh(params, response=None, verbose=True, check_response=True, sintere
     check_response: False accepts a response built from something else, e.g. optics that are not in a file; the optics
     that it was built from then stand for those of optics_file and its weathering everywhere, also in what the observer sees
     sintered_response: with sinter_T, a RegolithResponse of the sintered rock to reuse, built for list_sintered_parameters(params)
+    blackbody = True in params runs a smooth blackbody instead, whatever the optics, the surface settings and the responses
     """
 
+    # a blackbody has its own parameters in place of those of the regolith, and its own response
+    check_parameter_names(params)
+    if params["blackbody"]:
+        params, response, sintered_response = list_blackbody_parameters(params), None, None
     check_parameters(params)
     if not params["strict"]:
         return solve_planet(params, response, verbose, check_response, sintered_response)
@@ -73,7 +78,9 @@ def solve_planet(params, response, verbose, check_response, sintered_response):
     # not to be checked brings its own optics
     lam, dlam, lam_edges = grids.make_wavelength_grid(params)
     F_star = read.read_stellar_flux(params["stellar_file"], lam_edges, params["stellar_flux_scale"])
-    if response is not None and not check_response:
+    if params["blackbody"]:
+        omega_star, delta_star = column.make_blackbody_optics(lam)
+    elif response is not None and not check_response:
         omega_star, delta_star = response.omega_star, response.delta_star
     else:
         omega_star, delta_star = read.read_regolith_optics(params["optics_file"], lam)

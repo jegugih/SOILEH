@@ -27,6 +27,8 @@ N_BISECTIONS = 200                              # steps of the bisection for the
 LOG_GROWTH_MIN, LOG_GROWTH_MAX = -30.0, np.log(2.0)    # its bracket, in log(growth - 1)
 DEPTH_TOLERANCE = 1e-6                          # largest relative difference between the depth built and the depth asked for
 
+BLACKBODY_DELTA_STAR = 1.0                      # [um] extinction length of the medium that stands for a blackbody
+
 # depth of the column
 DEPTH_MARGIN = 5.0                              # depth in diffusion lengths delta* / (2 sqrt(1 - omega*)) that diffuse light needs
 AUTO_Z_MAX_MULT_MIN = 20.0                      # least depth, in the largest delta*, that z_max_mult = None picks
@@ -672,6 +674,12 @@ def pick_depth_grid(params, omega_star, delta_star):
         n_layers = calculate_n_layers(omega, delta_star, params["dz_top_frac"], z_max_mult)
 
     return z_max_mult, n_layers
+
+
+def make_blackbody_optics(lam):
+    """ returns omega* and delta* [um] of a medium that absorbs all light and scatters none, for a blackbody (l) """
+
+    return np.zeros(lam.size), np.full(lam.size, BLACKBODY_DELTA_STAR)
 
 
 def check_optics(lam, omega_star, delta_star):
