@@ -243,7 +243,8 @@ def write_contributions(prefix, out):
     np.savez_compressed(prefix + "_contributions.npz", lam=out["lam"], z_int_um=contributions["z_int"] * 1e6,
                         fractions=contributions["fractions"], heating=contributions["heating"], emission=contributions["emission"],
                         emission_other=contributions["emission_other"], emission_pool=contributions["emission_pool"],
-                        emission_melt=contributions["emission_melt"], emission_closure=contributions["emission_closure"],
+                        emission_sintered=contributions["emission_sintered"], emission_melt=contributions["emission_melt"],
+                        emission_closure=contributions["emission_closure"],
                         emission_fraction=contributions["emission_fraction"], heating_fraction=contributions["heating_fraction"],
                         heating_depth_um=contributions["heating_depth"] * 1e6,
                         emission_depth_um=contributions["emission_depth"] * 1e6)
@@ -393,16 +394,42 @@ def convert_for_json(value):
 
 
 def write_metadata(prefix, params, out):
-    """ writes {prefix}_metadata.json: what the run was (read.read_metadata reads it back) """
+    """
+    writes {prefix}_metadata.json: what the run was (read.read_metadata reads it back); it appears whole or not at all,
+    since it is written under another name first
+    """
 
-    with open(prefix + "_metadata.json", "w") as file:
+    path = prefix + "_metadata.json"
+    with open(path + ".part", "w") as file:
         json.dump(make_metadata(params, out), file, indent=1, default=convert_for_json)
+    os.replace(path + ".part", path)
+
+
+def list_output_files(params):
+    """ returns the paths of the files that a run with these parameters writes, the metadata last; [] without out_prefix """
+
+    prefix = params["out_prefix"]
+    if not prefix:
+        return []
+    endings = []
+    if params["return_eclipse"]:
+        endings += ["_spectrum.txt"] + ["_albedo.txt"] * bool(params["return_albedos"])
+        endings += ["_contributions.npz"] * bool(params["return_contributions"])
+    endings += ["_Tprofiles.txt", "_columns.npz"] + ["_phase_curve.txt"] * (params["phase_curve_angles"] is not None)
+
+    return [prefix + ending for ending in endings + ["_metadata.json"]]
 
 
 def write_outputs(params, out):
-    """ writes all output files of a run; the spectrum, the albedos and the contributions only with an eclipse spectrum """
+    """
+    writes all output files of a run; the spectrum, the albedos and the contributions only with an eclipse spectrum
+    the metadata is written last and says which results the run has: an older one under the same prefix goes first, so
+    that an interrupted run leaves none, and files of results that this run doesn't have are not its own
+    """
 
     prefix = params["out_prefix"]
+    if os.path.exists(prefix + "_metadata.json"):
+        os.remove(prefix + "_metadata.json")
 
     if out["eclipse"] is not None:
         header = make_header(params, out, out["eclipse"])

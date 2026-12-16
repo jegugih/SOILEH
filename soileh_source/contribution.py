@@ -70,26 +70,28 @@ def calculate_disk_contributions(mu, mu_weight, disk_points, z_int, F_thermal, *
         heating             starlight absorbed in each layer per unit area of the planet's disk [W m^-2], (i); with the
                             twilight zone of a stellar disk, which the observer of the eclipse doesn't see
         emission            thermal flux toward the observer from each layer [W m^-2 um^-1], (l, i)
-        emission_other      the rest of F_thermal: light of other facets scattered by the columns, and melt (l)
-        emission_pool, emission_melt        those two, each summed over the disk on its own (l)
-        emission_closure    (emission + emission_pool + emission_melt) / F_thermal - 1, a check of the sums (l)
+        emission_other      the rest of F_thermal: light of other facets scattered by the columns, sintered rock and melt (l)
+        emission_pool, emission_sintered, emission_melt     those three, each summed over the disk on its own (l)
+        emission_closure    (emission + emission_pool + emission_sintered + emission_melt) / F_thermal - 1, a check of the sums (l)
         emission_fraction   share of F_thermal that the layers account for, which the depths then describe (l)
         heating_fraction    share of the absorbed starlight that the regolith's layers account for; the rest is melt's
         heating_depth, emission_depth       depths [m] above which DEPTH_FRACTIONS of each lie, (3) and (l, 3)
     disk points of melt have no layers, and those of sintered rock other layers than the regolith's: both count in
-    emission_melt, and their absorbed starlight outside heating
+    emission_melt and emission_sintered, and their absorbed starlight outside heating
     """
 
     n_layers = z_int.size - 1
     heating, emission = np.zeros(n_layers), np.zeros((F_thermal.size, n_layers))
-    emission_pool, emission_melt, melt_heating = np.zeros(F_thermal.size), np.zeros(F_thermal.size), 0.0
+    emission_pool, emission_sintered, emission_melt = np.zeros(F_thermal.size), np.zeros(F_thermal.size), np.zeros(F_thermal.size)
+    melt_heating = 0.0
     for mu0, weight, point in zip(mu, mu_weight, disk_points):
         if "emission_by_layer" in point and not point.get("sintered", False):
             heating += 2 * weight * (point["stellar_heating"] @ point["area"])
             emission += 2 * np.pi * weight * mu0 * point["emission_by_layer"]
             emission_pool += 2 * np.pi * weight * mu0 * point["emission_from_pool"]
         else:
-            emission_melt += 2 * np.pi * weight * mu0 * point["I_thermal"]
+            emission_unlayered = emission_sintered if point.get("sintered", False) else emission_melt
+            emission_unlayered += 2 * np.pi * weight * mu0 * point["I_thermal"]
             absorbed = np.sum(point["stellar_heating"] @ point["area"]) if "stellar_heating" in point else point.get("absorbed_starlight", 0.0)
             melt_heating += 2 * weight * absorbed
 
@@ -101,11 +103,13 @@ def calculate_disk_contributions(mu, mu_weight, disk_points, z_int, F_thermal, *
     by_layers = emission.sum(axis=1)
     with np.errstate(divide="ignore", invalid="ignore"):
         emission_fraction = np.where(F_thermal > 0, by_layers / F_thermal, np.nan)
-        emission_closure = np.where(F_thermal > 0, (by_layers + emission_pool + emission_melt) / F_thermal - 1, np.nan)
+        emission_closure = np.where(F_thermal > 0, (by_layers + emission_pool + emission_sintered + emission_melt) / F_thermal - 1,
+                                    np.nan)
     absorbed = heating.sum() + melt_heating
 
     return dict(z_int=z_int, fractions=np.array(DEPTH_FRACTIONS), heating=heating, emission=emission,
-                emission_other=F_thermal - emission.sum(axis=1), emission_pool=emission_pool, emission_melt=emission_melt,
+                emission_other=F_thermal - emission.sum(axis=1), emission_pool=emission_pool,
+                emission_sintered=emission_sintered, emission_melt=emission_melt,
                 emission_closure=emission_closure, emission_fraction=emission_fraction,
                 heating_fraction=float(heating.sum() / absorbed) if absorbed > 0 else np.nan,
                 heating_depth=find_contribution_depths(z_int, heating), emission_depth=find_contribution_depths(z_int, emission))

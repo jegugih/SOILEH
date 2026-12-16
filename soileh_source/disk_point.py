@@ -231,7 +231,8 @@ def solve_disk_point(response, facet_grid, mu0, S, *, F_int=0.0, rerad=True, bac
                      exit_response=None, phases=None, return_intensity=True, return_albedos=False, return_contributions=False):
     """
     solves one disk point and returns it as a dict: its columns (the fields of facets.FacetColumns, and "columns"
-    itself), their temperatures T (i, n), the pool's spectra, the energy balance and the convergence
+    itself), their temperatures T (i, n), the pool's spectra, the energy balance, the convergence, and area_ratio, the
+    true area of all facets per unit horizontal area, with the shade that has no columns
     S: starlight at the planet [W m^-2 um^-1]; F_int: internal heat flux [W m^-2]; rerad: the facets exchange light
     backscatter, backscatter_zero_phase: corrections to the reflected light for the observer and for zero phase
     (scattering.build_backscatter_for_run); they change only what is seen
@@ -274,7 +275,8 @@ def solve_disk_point(response, facet_grid, mu0, S, *, F_int=0.0, rerad=True, bac
 
     point = dict(columns.list_fields(), columns=columns, T=T_lay, energy_ratio=energy_ratio, bottom_leak=leak_ratio,
                  U_pool=pool.U_thermal + pool.U_stellar, U_pool_thermal=pool.U_thermal, U_pool_stellar=pool.U_stellar,
-                 n_pool_iterations=n_pool_iterations, pool_change=pool_change, newton_residual=newton_residual)
+                 n_pool_iterations=n_pool_iterations, pool_change=pool_change, newton_residual=newton_residual,
+                 area_ratio=facet_grid.area_ratio)
 
     # the thermal light of the columns along the exit nodes, for every view through them
     emission = observer.tabulate_emission(exit_response, B) if views else None

@@ -689,6 +689,8 @@ def check_optics(lam, omega_star, delta_star):
         raise ValueError("the wavelengths must be positive and rising")
     if not (np.all(np.isfinite(omega_star)) and np.all(np.isfinite(delta_star)) and np.all(np.asarray(delta_star) > 0)):
         raise ValueError("omega* must be finite, and delta* finite and positive, at every wavelength")
+    if np.any((np.asarray(omega_star) < 0) | (np.asarray(omega_star) > 1)):
+        raise ValueError(f"omega* must lie within 0-1 at every wavelength, not {np.min(omega_star):g}-{np.max(omega_star):g}")
 
 
 def check_response(response, params, lam, dlam, omega_star, delta_star):

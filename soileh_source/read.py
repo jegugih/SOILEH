@@ -6,12 +6,30 @@ import warnings
 import numpy as np
 
 
-def read_table(path):
-    """ reads a text table and sorts its rows by the first column """
+def check_wavelengths(path, lam_file):
+    """ raises an error if the wavelengths of a table, in rising order, are not positive or repeat """
 
-    table = np.loadtxt(path, comments="#")
+    if not lam_file[0] > 0:
+        raise ValueError(f"{path}: the wavelengths must be positive, in um")
+    if np.any(np.diff(lam_file) == 0):
+        raise ValueError(f"{path}: a wavelength is there more than once")
 
-    return table[np.argsort(table[:, 0])]
+
+def read_table(path, n_columns=2):
+    """
+    reads a text table and sorts its rows by the first column, the wavelength [um]; raises an error unless it has two
+    rows or more of n_columns finite numbers or more, at wavelengths that are positive and don't repeat
+    """
+
+    table = np.loadtxt(path, comments="#", ndmin=2)
+    if table.shape[0] < 2 or table.shape[1] < n_columns:
+        raise ValueError(f"{path}: needs two rows or more of {n_columns} columns or more")
+    if not np.all(np.isfinite(table[:, :n_columns])):
+        raise ValueError(f"{path}: has numbers that are not finite")
+    table = table[np.argsort(table[:, 0])]
+    check_wavelengths(path, table[:, 0])
+
+    return table
 
 
 def read_stellar_flux(path, lam_edges, flux_scale=1.0):
@@ -19,6 +37,8 @@ def read_stellar_flux(path, lam_edges, flux_scale=1.0):
 
     table = read_table(path)
     lam_file, flux_file = table[:, 0], table[:, 1] * flux_scale
+    if np.any(flux_file < 0):
+        raise ValueError(f"{path}: the stellar flux is negative at {lam_file[flux_file < 0][0]:g} um")
 
     # integrate the spectrum cumulatively, then take the difference between the bin edges
     trapezoids = 0.5 * (flux_file[1:] + flux_file[:-1]) * np.diff(lam_file)
@@ -55,6 +75,9 @@ def read_optical_constants(path, lam):
         raise ValueError(f"{path} has no table of wavelength, n and k")
     table = table[np.argsort(table[:, 0])]
     lam_file = table[:, 0]
+    check_wavelengths(path, lam_file)
+    if np.any(table[:, 1] <= 0) or np.any(table[:, 2] < 0):
+        raise ValueError(f"{path}: n must be positive and k not negative")
 
     # warn where the grid reaches beyond the table
     if lam.min() < lam_file[0] or lam.max() > lam_file[-1]:
@@ -68,8 +91,13 @@ def read_optical_constants(path, lam):
 def read_regolith_optics(path, lam):
     """ reads the single-scattering albedo omega* and the extinction length delta* [um], interpolated to lam [um] """
 
-    table = read_table(path)
+    table = read_table(path, n_columns=3)
     lam_file, omega_star_file, delta_star_file = table[:, 0], table[:, 1], table[:, 2]
+    if np.any((omega_star_file < 0) | (omega_star_file > 1)):
+        raise ValueError(f"{path}: the single-scattering albedo must lie within 0-1, not "
+                         f"{omega_star_file.min():g}-{omega_star_file.max():g}")
+    if np.any(delta_star_file <= 0):
+        raise ValueError(f"{path}: the extinction length must be positive")
 
     # warn where the grid reaches beyond the table
     lower, upper = lam_file[0], lam_file[-1]

@@ -61,6 +61,9 @@ PARAMS = dict(                # units and meaning beside each
     sinter_k_cond=2.0,        # [W m^-1 K^-1] conductivity of the rock
     sinter_rms=None,          # [deg] roughness of the rock, which holds no facet temperatures below about a cm; None = rms
 
+    facet_mean="visible",     # how the facets of a disk point are averaged into the profile that sinter_T and melt_T test:
+                              # "visible": by what the star sees of each, so that star-facing facets count most; "area": by area
+
     melt_T=None,              # [K] solidus; disk points whose regolith exceeds it become melt or glass; None = off
     melt_test="column",       # what must exceed melt_T: "column" (hottest layer) or "surface" (top layer), facet-mean profile
     melt_replace=True,        # False = report the melt fractions only
@@ -178,6 +181,8 @@ def check_parameters(params):
     # sintering needs the optics of the rock, and happens below the solidus
     if params["sinter_test"] not in ("column", "surface"):
         raise ValueError(f"sinter_test must be 'column' or 'surface', not {params['sinter_test']!r}")
+    if params["facet_mean"] not in ("visible", "area"):
+        raise ValueError(f"facet_mean must be 'visible' or 'area', not {params['facet_mean']!r}")
     if params["sinter_T"] is not None and params["sinter_optics_file"] is None:
         raise ValueError("sinter_T needs sinter_optics_file, the optics table of the sintered rock")
     if params["sinter_T"] is not None and params["melt_T"] is not None and not params["sinter_T"] < params["melt_T"]:

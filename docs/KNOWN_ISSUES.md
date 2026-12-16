@@ -22,15 +22,20 @@ The shadow-hiding surge is normalized (`shoe_conserve = True`, the default) and 
 ## Sintering and melt
 
 - **Tested on the mean of the facets.** A disk point sinters or melts only when the *mean* temperature profile averaged over facets exceeds the threshold. Facets hotter than the mean can exceed it at disk points that stay un-sintered/un-molten.
+- **Which mean.** By default the facets are averaged by what the star sees of each (`facet_mean = "visible"`), so the facets that face the star count most. On a rough powder (RMS 20°) that mean is 500 K hotter than the mean by area (`facet_mean = "area"`) next to the terminator, 200 K at μ0 = 0.3 and 6 K under the star. With `sinter_T` = 1000 K the whole dayside sinters by the default and 70% of it by area, while the eclipse depth changes by 1% or less. The surface coverage is therefore much less certain than the spectrum. `area_above` in the sintering and melt diagnostics gives the share of the facet area above the threshold at each disk point.
 - **Surfaces are not mixed** within a disk point: one material per ring of the disk. You could in theory have a sintered layer below an unsintered layer, and this code doesn't do that.
 - **The melt is flat (no roughness), opaque and isothermal.** It mirrors a point star: the glint is on or off, with no finite stellar disk and no roughness. 
-- **Contributions.** Sintered rock has its own layers, so its emission is counted in `emission_melt` together with the melt's, not by layer.
+- **Contributions.** Sintered rock has its own layers, so its emission is counted in `emission_sintered`, not by layer.
 
 
 ## Space weathering
 
 - The absorption of the dark agent is the electric-dipole formula of Hapke (2001). For 10 nm iron, Mie theory gives 3–7%
   more absorption below 3 µm and 1.3–4 times more beyond 10 µm, where metals also absorb through magnetic dipoles.
+- Inside the grains, `weathering_fraction` is an effective parameter when ω\* comes from measured reflectance: the
+  formula reads ω\* as the scattering of one grain of index `grain_n` and light path `grain_size`. Where ω\* is already at
+  or below what the grain's surface reflects (0.106 for `grain_n` = 1.6), no amount of the agent darkens it further:
+  13.8–15.8 µm for the basalt powder, nowhere for the granite.
 
 ## Physics that is not in the model
 
