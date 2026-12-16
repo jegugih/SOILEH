@@ -34,6 +34,16 @@ def make_melt_summary(melt):
             f"{melt['f_replaced']:.3f} {action}, {melt['f_liquid']:.3f} still liquid; glint = {melt.get('glint', False)}")
 
 
+def make_sinter_summary(params, sinter):
+    """ makes a one-line summary of the sintering """
+
+    rms = params["rms"] if params["sinter_rms"] is None else params["sinter_rms"]
+
+    return (f"sinter_T = {sinter['T_sinter']:g} K ({sinter['test']}): dayside share of loose regolith above it "
+            f"{sinter['f_above']:.3f} (mu0 > {sinter['mu_edge']:.4f}), {sinter['f_sintered']:.3f} sintered rock of "
+            f"{params['sinter_optics_file']}, k_cond = {params['sinter_k_cond']:g} W/m/K, rms = {rms:g} deg")
+
+
 def make_backscatter_header(params, out):
     """ makes the part of the file header that describes the corrections to the reflected light """
 
@@ -83,6 +93,8 @@ def make_header(params, out, solution):
                f"{out['response'].z_int[-1] * 1e6:.4g} um")
     if out["response"].exact_angles:
         header += "; column radiation exact in angle (exact_angles = True)"
+    if solution["sinter"] is not None:
+        header += "; " + make_sinter_summary(params, solution["sinter"])
     if solution["melt"] is not None:
         header += "; " + make_melt_summary(solution["melt"])
     if out["backscatter"] is not None:
@@ -139,6 +151,8 @@ def print_summary(params, out):
     print_disk_points(out)
     if params["return_albedos"]:
         print(f"[albedo] Bond albedo A_B = {out['A_B']:.4f}")
+    if out["sinter"] is not None:
+        print(f"[sinter] {make_sinter_summary(params, out['sinter'])}")
     if out["melt"] is not None:
         print(f"[melt] {make_melt_summary(out['melt'])}")
     if out["phase_curve"] is not None:
@@ -186,12 +200,21 @@ def write_phase_curve(prefix, header, out):
 
 
 def write_temperature_profiles(prefix, out):
-    """ writes {prefix}_Tprofiles.txt, the visible-area-weighted mean profile of each disk point """
+    """
+    writes {prefix}_Tprofiles.txt, the visible-area-weighted mean profile of each disk point; a point of sintered rock
+    has its own depths, so its profile is interpolated to the regolith's, and is nan below the rock's column
+    """
 
-    T_mean = np.array([point["T"] @ point["visible_weight"] for point in out["disk_points"]])
+    def calculate_mean_profile(point):
+        """ returns the mean profile of a disk point at the depths of the file """
+        profile = point["T"] @ point["visible_weight"]
+        return np.interp(out["z"], point["z"], profile, right=np.nan) if "z" in point else profile
+
+    T_mean = np.array([calculate_mean_profile(point) for point in out["disk_points"]])
+    sintered = "; sintered rock interpolated from its own depths" if any("z" in point for point in out["disk_points"]) else ""
     np.savetxt(prefix + "_Tprofiles.txt", np.column_stack([out["z"] * 1e6, T_mean.T]), fmt="%.6e",
                header="z_um  " + "  ".join(f"T(mu0d={mu0:.3f})" for mu0 in out["mu"]) +
-                      "    (visible-area-weighted mean over the facets)")
+                      f"    (visible-area-weighted mean over the facets{sintered})")
 
 
 def write_columns(prefix, out):
@@ -203,6 +226,10 @@ def write_columns(prefix, out):
                   G=[point["smith_G"] for point in out["disk_points"]])
     for i, point in enumerate(out["disk_points"]):
         arrays.update({f"{name_in_file}_{i}": point[name] for name_in_file, name in SAVED_COLUMN_ARRAYS.items()})
+
+        # the depths of a point of sintered rock, which are not z_um
+        if "z" in point:
+            arrays[f"z_um_{i}"] = point["z"] * 1e6
     np.savez_compressed(prefix + "_columns.npz", **arrays)
 
 
@@ -282,12 +309,14 @@ def describe_solution(solution):
     """ returns what the metadata keeps of one solution of the disk, out["eclipse"] or out["phase_curve"], as a dict """
 
     energy_ratio = solution["energy_ratio"]
-    melt = solution["melt"]
+    sinter, melt = solution["sinter"], solution["melt"]
 
     return dict(lighting=solution["lighting"], n_disk_points=len(solution["disk_points"]),
                 n_twilight_rings=len(solution["twilight_points"]), starlight_caught=solution.get("starlight_caught"),
                 A_B=solution.get("A_B"), energy_ratio=[np.nanmin(energy_ratio), np.nanmax(energy_ratio)],
                 area_ratio=solution["facet_grid"].area_ratio,
+                sinter=None if sinter is None else dict(mu_edge=sinter["mu_edge"], f_above=sinter["f_above"],
+                                                        f_sintered=sinter["f_sintered"]),
                 melt=None if melt is None else dict(summary=make_melt_summary(melt), mu_edge=melt["mu_edge"],
                                                     f_replaced=melt["f_replaced"], f_liquid=melt["f_liquid"]),
                 convergence=describe_convergence(solution["disk_points"] + solution["twilight_points"]))
@@ -317,6 +346,12 @@ def make_metadata(params, out):
                         disk_angles=stellar_disk.N_DISK_ANGLES, shadow_levels=facets.N_SHADOW_LEVELS,
                         twilight_rings=disk.N_TWILIGHT_RINGS),
         star_radius_deg=np.degrees(out["theta_star"]), eclipse=None, phase_curve=None)
+    if out["sintered_response"] is not None:
+        rock = out["sintered_response"]
+        metadata["inputs"]["sinter_optics"] = dict(file=params["sinter_optics_file"], sha256=hash_file(params["sinter_optics_file"]),
+                                                   header=read_file_header(params["sinter_optics_file"]))
+        metadata["sintered_column"] = dict(n_layers=rock.n_layers, z_max_mult=rock.z_max_mult, top_layer_um=rock.dz[0] * 1e6,
+                                           bottom_depth_um=rock.z_int[-1] * 1e6, beam_leak=rock.beam_leak, k_cond=rock.k_cond)
     if params["weathering_file"] is not None:
         metadata["inputs"]["weathering"] = dict(file=params["weathering_file"], sha256=hash_file(params["weathering_file"]))
 

@@ -22,7 +22,7 @@ from soileh_source import disk
 from soileh_source import disk_point
 from soileh_source import facets
 from soileh_source import grids
-from soileh_source import melting
+from soileh_source import hot_surface
 from soileh_source import observables
 from soileh_source import observer
 from soileh_source import phase_curve
@@ -33,16 +33,17 @@ from soileh_source import scattering
 from soileh_source import stellar_disk
 from soileh_source import weathering
 from soileh_source import write
-from soileh_source.parameters import PARAMS, Lighting, check_parameter_names, check_parameters, pick_light_options
+from soileh_source.parameters import (PARAMS, Lighting, check_parameter_names, check_parameters, list_sintered_parameters,
+                                      pick_light_options)
 
 # results of the eclipse spectrum that have no meaning without one, and those that describe the disk behind any result
 ECLIPSE_RESULTS = ("depth", "depth_thermal", "depth_reflected", "Fp", "Fp_thermal", "Fp_reflected", "Tb", "Tb_thermal", "beaming",
                    "beaming_thermal", "contributions")
-DISK_RESULTS = ("lighting", "lit_sky_fractions", "soft_shadows", "mu", "wmu", "disk_points", "melt", "facet_grid", "energy_ratio",
+DISK_RESULTS = ("lighting", "lit_sky_fractions", "soft_shadows", "mu", "wmu", "disk_points", "sinter", "melt", "facet_grid", "energy_ratio",
                 "twilight_mu", "twilight_points", "A_s", "A_B", "starlight_caught")
 
 
-def run_soileh(params, response=None, verbose=True, check_response=True):
+def run_soileh(params, response=None, verbose=True, check_response=True, sintered_response=None):
     """
     runs soileh for params (start from dict(PARAMS, ...)) and returns a dict: lam, dlam [um]; the eclipse spectrum depth
     = (Rp/R*)^2 Fp/F* with depth_thermal and depth_reflected, the planet's flux Fp [W m^-2 um^-1], Tb [K] and the albedos;
@@ -51,13 +52,14 @@ def run_soileh(params, response=None, verbose=True, check_response=True):
     response: a RegolithResponse to reuse between models with the same optics, grids and column parameters; build it from
     the optics after weathering (weathering.weather_optics)
     check_response: False accepts a response built from something else, e.g. optics that are not in a file
+    sintered_response: with sinter_T, a RegolithResponse of the sintered rock to reuse, built for list_sintered_parameters(params)
     """
 
     check_parameters(params)
     if params["strict"]:
         with warnings.catch_warnings():
             warnings.simplefilter("error", column.ConvergenceWarning)
-            return run_soileh(dict(params, strict=False), response, verbose, check_response)
+            return run_soileh(dict(params, strict=False), response, verbose, check_response, sintered_response)
 
     # read the star and the regolith optics onto the wavelength grid [um], then weather the regolith
     lam, dlam, lam_edges = grids.make_wavelength_grid(params)
@@ -79,9 +81,16 @@ def run_soileh(params, response=None, verbose=True, check_response=True):
     has_eclipse, has_phase_curve = bool(params["return_eclipse"]), params["phase_curve_angles"] is not None
 
     # what a column sends along the exit nodes per unit source, for an observer away from the star or under a stellar disk
-    exit_response = None
-    if (has_eclipse and eclipse_lighting.soft_shadows) or has_phase_curve:
-        exit_response = response.calculate_exit_response(observer.make_exit_nodes())
+    looks_through_exit_nodes = (has_eclipse and eclipse_lighting.soft_shadows) or has_phase_curve
+    exit_response = response.calculate_exit_response(observer.make_exit_nodes()) if looks_through_exit_nodes else None
+    regolith = disk.RegolithSurface(response=response, exit_response=exit_response, backscatter=backscatter,
+                                    backscatter_zero_phase=backscatter_zero_phase, rms=params["rms"])
+
+    # the rock that the regolith sinters into where it is hot enough, a regolith of its own
+    sintered = None
+    if params["sinter_T"] is not None:
+        sintered = build_sintered_surface(params, lam, dlam, alpha, theta_star, sintered_response, check_response,
+                                          looks_through_exit_nodes)
 
     # the phase angles of a phase curve, which the disk points that it looks at need when they are solved; the eclipse's
     # disk serves it too if the lighting is the same
@@ -94,8 +103,7 @@ def run_soileh(params, response=None, verbose=True, check_response=True):
 
         def solve_disk(lighting, *, seen_at_eclipse, phases):
             """ solves the disk points for one Lighting, for the eclipse spectrum or for the phase curve alone """
-            return disk.solve_disk(params, response, system, lighting, theta_star=theta_star, exit_response=exit_response,
-                                   backscatter=backscatter, backscatter_zero_phase=backscatter_zero_phase, phases=phases,
+            return disk.solve_disk(params, regolith, system, lighting, theta_star=theta_star, sintered=sintered, phases=phases,
                                    seen_at_eclipse=seen_at_eclipse, map_points=threads.map)
 
         eclipse_disk = None
@@ -113,7 +121,7 @@ def run_soileh(params, response=None, verbose=True, check_response=True):
     # collect the results: what the run shares, then each solution of the disk with its own lighting and diagnostics
     out = dict(lam=lam, dlam=dlam, Fstar=F_star, ssa=omega_star, delta=delta_star, T_max=system.T_max, S_bol=system.S_bol,
                F_int=system.F_int, z=response.z_lay, response=response, alpha=alpha, theta_star=theta_star, backscatter=backscatter,
-               eclipse=None, phase_curve=observed_phases)
+               sintered_response=None if sintered is None else sintered.response, eclipse=None, phase_curve=observed_phases)
     if has_eclipse:
         out["eclipse"] = observables.summarize_eclipse(params, response, eclipse_disk, system, F_star, alpha)
 
@@ -131,4 +139,23 @@ def run_soileh(params, response=None, verbose=True, check_response=True):
         write.write_outputs(params, out)
 
     return out
+
+
+def build_sintered_surface(params, lam, dlam, alpha, theta_star, sintered_response, check_response, looks_through_exit_nodes):
+    """
+    builds the rock that the regolith sinters into, as a disk.RegolithSurface: its response from sinter_optics_file and
+    sinter_k_cond, or sintered_response after a check, its corrections to the reflected light, and its roughness
+    """
+
+    rock = list_sintered_parameters(params)
+    omega_star, delta_star = read.read_regolith_optics(rock["optics_file"], lam)
+    if sintered_response is None:
+        sintered_response = column.build_regolith_response(rock, lam, dlam, omega_star, delta_star)
+    elif check_response:
+        column.check_response(sintered_response, rock, lam, dlam, omega_star, delta_star)
+    backscatter, backscatter_zero_phase = scattering.build_backscatter_for_run(rock, lam, omega_star, delta_star, alpha, theta_star)
+    exit_response = sintered_response.calculate_exit_response(observer.make_exit_nodes()) if looks_through_exit_nodes else None
+
+    return disk.RegolithSurface(response=sintered_response, exit_response=exit_response, backscatter=backscatter,
+                                backscatter_zero_phase=backscatter_zero_phase, rms=rock["rms"])
 

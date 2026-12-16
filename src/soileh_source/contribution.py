@@ -75,20 +75,22 @@ def calculate_disk_contributions(mu, mu_weight, disk_points, z_int, F_thermal):
         emission_fraction   share of F_thermal that the layers account for, which the depths then describe (l)
         heating_fraction    share of the absorbed starlight that the regolith's layers account for; the rest is melt's
         heating_depth, emission_depth       depths [m] above which DEPTH_FRACTIONS of each lie, (3) and (l, 3)
-    disk points of melt have no layers: they count in emission_melt, and their absorbed starlight outside heating
+    disk points of melt have no layers, and those of sintered rock other layers than the regolith's: both count in
+    emission_melt, and their absorbed starlight outside heating
     """
 
     n_layers = z_int.size - 1
     heating, emission = np.zeros(n_layers), np.zeros((F_thermal.size, n_layers))
     emission_pool, emission_melt, melt_heating = np.zeros(F_thermal.size), np.zeros(F_thermal.size), 0.0
     for mu0, weight, point in zip(mu, mu_weight, disk_points):
-        if "emission_by_layer" in point:
+        if "emission_by_layer" in point and not point.get("sintered", False):
             heating += 2 * weight * (point["stellar_heating"] @ point["area"])
             emission += 2 * np.pi * weight * mu0 * point["emission_by_layer"]
             emission_pool += 2 * np.pi * weight * mu0 * point["emission_from_pool"]
         else:
             emission_melt += 2 * np.pi * weight * mu0 * point["I_thermal"]
-            melt_heating += 2 * weight * point.get("absorbed_starlight", 0.0)
+            absorbed = np.sum(point["stellar_heating"] @ point["area"]) if "stellar_heating" in point else point.get("absorbed_starlight", 0.0)
+            melt_heating += 2 * weight * absorbed
 
     # how much of the thermal light and of the absorbed starlight the layers account for
     by_layers = emission.sum(axis=1)

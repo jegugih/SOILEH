@@ -163,6 +163,10 @@ FpFs_phase_curve_ppm = 1e6 * curve["flux_ratio"]  # shape (number of angles, num
 
 By default, `soft_shadows="auto"` and `lit_sky_fractions="auto"` use a point source and tilt-based sky fractions for the eclipse spectrum. Phase curves include the finite stellar disk in illumination and distinguish the sky visible to lit and shaded parts of a facet. Set both options explicitly to `True` or both to `False` to compare the two calculations under matching illumination. The separate `finite_star` option controls averaging of the opposition surge over the stellar disk. All of these options only really matter if your planet is close to the star. 
 
+### Sintering
+
+Set `sinter_T` in K to weld the regolith into rock where it is hot enough. Disk points whose loose regolith exceeds this temperature are solved again as rock, with the optics table `sinter_optics_file` (same format as the regolith's), the conductivity `sinter_k_cond` (default 2 W m⁻¹ K⁻¹) and the roughness `sinter_rms` (default: the regolith's `rms`). By default the hottest layer is tested; use `sinter_test="surface"` for the top layer. The rock has no shadow-hiding surge. With `melt_T` also set, melting is tested on the rock where the regolith has sintered, which melts less easily because it conducts heat away from its hottest layer.
+
 ### Melt
 
 Set `melt_T` in K to specify the temperature of the solidus. Disk points with facet-mean temperature exceeding this chosen temperature will be replaced with the melt. By default the hottest layer in the column sets the threshold. Use `melt_test="surface"` to check the top layer only, or `melt_replace=False` to report melt fractions only without the replacement.

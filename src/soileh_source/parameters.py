@@ -49,6 +49,12 @@ PARAMS = dict(                # units and meaning beside each
     finite_star=True,         # average the surge over the stellar disk
     ld_u=0.0,                 # linear limb darkening in that average
 
+    sinter_T=None,            # [K] disk points whose regolith exceeds it weld into rock, which is solved in their place; None = off
+    sinter_test="column",     # what must exceed sinter_T: as melt_test
+    sinter_optics_file=None,  # optics table of the rock, as optics_file
+    sinter_k_cond=2.0,        # [W m^-1 K^-1] conductivity of the rock
+    sinter_rms=None,          # [deg] roughness of the rock, which holds no facet temperatures below about a cm; None = rms
+
     melt_T=None,              # [K] solidus; disk points whose regolith exceeds it become melt or glass; None = off
     melt_test="column",       # what must exceed melt_T: "column" (hottest layer) or "surface" (top layer), facet-mean profile
     melt_replace=True,        # False = report the melt fractions only
@@ -69,9 +75,10 @@ BOUNDS = dict(Rstar=(0, False, None, False), Rp=(0, False, None, False), a=(0, F
               n_lam=(1, True, None, False), dz_top_frac=(0, False, None, False), n_mu=(1, True, None, False),
               n_theta=(1, True, None, False), n_phi=(1, True, None, False), porosity=(0, False, 1, True),
               melt_n=(1, True, None, False), ld_u=(0, True, 1, True), weathering_fraction=(0, True, 1, False),
-              grain_n=(1, False, None, False))
+              grain_n=(1, False, None, False), sinter_k_cond=(0, True, None, False))
 OPTIONAL_BOUNDS = dict(z_max_mult=(0, False, None, False), n_layers=(1, True, None, False), n_threads=(1, True, None, False),
-                       melt_T=(0, False, None, False), grain_size=(0, False, None, False))
+                       melt_T=(0, False, None, False), grain_size=(0, False, None, False), sinter_T=(0, False, None, False),
+                       sinter_rms=(0, True, 90, False))
 
 
 class Lighting(NamedTuple):
@@ -98,6 +105,17 @@ def pick_light_options(params):
     phase = tuple(params[name] is not False for name in ("lit_sky_fractions", "soft_shadows"))
 
     return Lighting(eclipse[0] and rough, eclipse[1]), Lighting(phase[0] and rough, phase[1])
+
+
+def list_sintered_parameters(params):
+    """
+    returns the parameters of the sintered rock as a regolith of its own: its optics, conductivity and roughness, no
+    shadow-hiding surge, which needs a loose powder, and no weathering beyond what its optics table holds
+    """
+
+    return dict(params, optics_file=params["sinter_optics_file"], k_cond=params["sinter_k_cond"],
+                rms=params["rms"] if params["sinter_rms"] is None else params["sinter_rms"], shoe_B0=0.0, weathering_fraction=0.0,
+                sinter_T=None)
 
 
 def check_parameter_names(params):
@@ -137,6 +155,14 @@ def check_parameters(params):
         raise ValueError(f"melt_test must be 'column' or 'surface', not {params['melt_test']!r}")
     if not params["return_eclipse"] and params["phase_curve_angles"] is None:
         raise ValueError("return_eclipse = False leaves nothing to calculate without phase_curve_angles")
+
+    # sintering needs the optics of the rock, and happens below the solidus
+    if params["sinter_test"] not in ("column", "surface"):
+        raise ValueError(f"sinter_test must be 'column' or 'surface', not {params['sinter_test']!r}")
+    if params["sinter_T"] is not None and params["sinter_optics_file"] is None:
+        raise ValueError("sinter_T needs sinter_optics_file, the optics table of the sintered rock")
+    if params["sinter_T"] is not None and params["melt_T"] is not None and not params["sinter_T"] < params["melt_T"]:
+        raise ValueError(f"sinter_T = {params['sinter_T']} K must be below melt_T = {params['melt_T']} K")
 
     # weathering needs the optical constants of its agent and, inside the grains, their size
     if params["weathering_site"] not in ("inside", "between"):

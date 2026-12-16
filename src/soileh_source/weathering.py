@@ -10,7 +10,7 @@ S_e, S_i share of diffuse light that the surface of a grain reflects, from outsi
 
 import numpy as np
 
-from soileh_source import melting
+from soileh_source import hot_surface
 from soileh_source import read
 
 
@@ -32,7 +32,7 @@ def calculate_grain_reflectances(grain_n):
     flat surface reflects it, and S_i = 1 - (1 - S_e) / n^2, since only the light within the critical angle leaves
     """
 
-    S_e = melting.calculate_hemispherical_reflectance(grain_n)
+    S_e = hot_surface.calculate_hemispherical_reflectance(grain_n)
 
     return S_e, 1.0 - (1.0 - S_e) / grain_n**2
 

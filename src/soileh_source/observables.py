@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from soileh_source import contribution
-from soileh_source import melting
+from soileh_source import hot_surface
 from soileh_source import phys_const as pc
 from soileh_source import planck
 
@@ -64,10 +64,10 @@ def calculate_planet_flux(mu, mu_weight, disk_points, melt, alpha, S):
     # a mirror sphere reflects R(alpha/2) / 4 of S, from the point halfway between star and observer, if melt covers that point
     melt["glint"] = bool(np.cos(alpha / 2) >= melt["mu_edge"])
     if melt["glint"]:
-        F_reflected = F_reflected + float(melting.calculate_fresnel_reflectance(np.cos(alpha / 2), melt["n"])) / 4 * S
+        F_reflected = F_reflected + float(hot_surface.calculate_fresnel_reflectance(np.cos(alpha / 2), melt["n"])) / 4 * S
 
     # at zero phase that is the substellar point, which is always melt
-    A_g_glint = float(melting.calculate_fresnel_reflectance(1.0, melt["n"])) / 4
+    A_g_glint = float(hot_surface.calculate_fresnel_reflectance(1.0, melt["n"])) / 4
 
     return F_thermal, F_reflected, A_g_glint
 
@@ -120,13 +120,13 @@ def calculate_albedos(disk, F_reflected, A_g_glint, system, dlam):
 # ---------------------------------------------------------------- what a run returns of each solution of the disk
 def summarize_disk(disk, system, dlam, *, return_albedos=False):
     """
-    returns what describes a disk solution (disk.DiskSolution), as a dict: its lighting, nodes, points, melt and energy
-    balance, and with return_albedos A_s, A_B and starlight_caught
+    returns what describes a disk solution (disk.DiskSolution), as a dict: its lighting, nodes, points, sintering, melt and
+    energy balance, and with return_albedos A_s, A_B and starlight_caught
     """
 
     summary = dict(lighting=disk.lighting._asdict(), lit_sky_fractions=disk.lighting.lit_sky_fractions,
                    soft_shadows=disk.lighting.soft_shadows, mu=disk.mu, wmu=disk.mu_weight, disk_points=disk.points,
-                   melt=disk.melt, facet_grid=disk.facet_grid, twilight_mu=disk.twilight_mu, twilight_points=disk.twilight_points,
+                   sinter=disk.sinter, melt=disk.melt, facet_grid=disk.facet_grid, twilight_mu=disk.twilight_mu, twilight_points=disk.twilight_points,
                    energy_ratio=np.array([point["energy_ratio"] for point in disk.points]))
     if return_albedos:
         summary.update(calculate_sky_albedos(disk, system, dlam))
