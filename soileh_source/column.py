@@ -35,8 +35,8 @@ AUTO_Z_MAX_MULT_MIN = 20.0                      # least depth, in the largest de
 MIN_ONE_MINUS_OMEGA = 1e-6
 MAX_BEAM_LEAK = 1e-3                            # largest share of a vertical beam through the bottom that passes without a warning
 
-# exact angles: memory of each array (l, interface, interface) that holds one block of wavelengths while the response is built
-EXACT_BLOCK_BYTES = 2.0e8
+# memory of each array (l, interface, interface) that holds one block of wavelengths while the response is built
+BLOCK_BYTES = 2.0e8
 
 # number of layers that n_layers = None picks: the layers may thicken by at most this times sqrt(1 - omega*) per layer, which
 # keeps the absorptivity of a deep column with exact angles within about 1%
@@ -172,9 +172,7 @@ class RegolithResponse:
         if self.exact_angles:
             absorption_per_B = self.calculate_exact_responses()
         else:
-            flux_per_source = self.solve_two_stream()
-            absorption_per_B = self.calculate_source_responses(flux_per_source)
-            del flux_per_source                                          # large; frees memory for the table
+            absorption_per_B = self.calculate_source_responses()
         self.tabulate_heating(absorption_per_B, n_T)
         self.build_conduction_matrix(k_cond)
 
@@ -243,14 +241,15 @@ class RegolithResponse:
 
         return reflection, transmission, emission
 
-    def solve_two_stream(self):
+    def solve_two_stream(self, block=slice(None)):
         """
         solves the two-stream equations for a unit source in each layer (B_j = 1) and for a unit flux from above (E = 1)
         returns the fluxes [U_0 .. U_N, D_0 .. D_N] at the N + 1 interfaces as (l, interface, source), with E last
+        block: the wavelengths to solve, all by default
         """
 
-        reflection, transmission, emission = self.calculate_layer_coefficients()
-        n_lam, N = self.lam.size, self.n_layers
+        reflection, transmission, emission = [coefficient[block] for coefficient in self.calculate_layer_coefficients()]
+        n_lam, N = reflection.shape[0], self.n_layers
         n_fluxes = 2 * N + 2
 
         # columns of U and D in the matrix, and the two rows of each layer
@@ -286,33 +285,53 @@ class RegolithResponse:
 
         return net_down[:, :-1] - net_down[:, 1:]
 
-    def calculate_scattering_source(self, fluxes):
-        """ returns the scattered source omega J of each layer, J: mean intensity, averaged over the layer's interfaces """
+    def calculate_scattering_source(self, fluxes, block=slice(None)):
+        """
+        returns the scattered source omega J of each layer, J: mean intensity, averaged over the layer's interfaces
+        block: the wavelengths that fluxes are of, all by default
+        """
 
         N = self.n_layers
         sum_of_streams = fluxes[:, :N + 1] + fluxes[:, N + 1:]
-        omega_over_4pi = (self.omega / (4 * np.pi)).reshape((self.lam.size,) + (1,) * (fluxes.ndim - 1))
+        omega_over_4pi = (self.omega[block] / (4 * np.pi)).reshape((-1,) + (1,) * (fluxes.ndim - 1))
 
         return omega_over_4pi * (sum_of_streams[:, :-1] + sum_of_streams[:, 1:])
 
-    def calculate_source_responses(self, flux_per_source):
-        """ calculates what a unit B_j and a unit E do to the column; returns the absorption per B_j, (l, i, j) """
+    def calculate_source_responses(self):
+        """
+        calculates what a unit B_j and a unit E do to the column from the two-stream fluxes; returns the absorption per
+        B_j, (l, i, j)
+        """
 
-        N = self.n_layers
-        flux_per_B, flux_per_E = flux_per_source[:, :, :N], flux_per_source[:, :, N]
+        n_lam, N = self.lam.size, self.n_layers
 
-        # absorption, integrated over each wavelength bin; also as one matrix (i, l j) for the sum over l and j
-        absorption_per_B = self.calculate_absorption(flux_per_B) * self.dlam[:, None, None]
-        self.heating_matrix = absorption_per_B.transpose(1, 0, 2).reshape(N, self.lam.size * N).copy()
-        self.heating_per_E = self.calculate_absorption(flux_per_E) * self.dlam[:, None]                  # (l, i)
+        # what the wavelengths fill, a block of them at a time so that the matrices of the solve stay small
+        absorption_per_B, self.scattering_per_B = np.empty((n_lam, N, N)), np.empty((n_lam, N, N))
+        self.heating_per_E, self.scattering_per_E = np.empty((n_lam, N)), np.empty((n_lam, N))
+        self.U_top_per_B, self.U_bottom_per_B = np.empty((n_lam, N)), np.empty((n_lam, N))
+        self.R_diffuse, self.U_bottom_per_E = np.empty(n_lam), np.empty(n_lam)
+        n_block = max(1, int(BLOCK_BYTES / (8 * (2 * N + 2)**2)))
 
-        # upward flux at the top and at the bottom; R_diffuse is the reflectance for diffuse light
-        self.U_top_per_B, self.U_bottom_per_B = flux_per_B[:, 0, :].copy(), flux_per_B[:, N, :].copy()   # (l, j)
-        self.R_diffuse, self.U_bottom_per_E = flux_per_E[:, 0].copy(), flux_per_E[:, N].copy()           # (l)
+        for first in range(0, n_lam, n_block):
+            block = slice(first, first + n_block)
+            flux_per_source = self.solve_two_stream(block)
+            flux_per_B, flux_per_E = flux_per_source[:, :, :N], flux_per_source[:, :, N]
 
-        # scattered source in each layer
-        self.scattering_per_B = self.calculate_scattering_source(flux_per_B)                             # (l, i, j)
-        self.scattering_per_E = self.calculate_scattering_source(flux_per_E)                             # (l, i)
+            # absorption, integrated over each wavelength bin
+            absorption_per_B[block] = self.calculate_absorption(flux_per_B) * self.dlam[block, None, None]
+            self.heating_per_E[block] = self.calculate_absorption(flux_per_E) * self.dlam[block, None]
+
+            # upward flux at the top and at the bottom; R_diffuse is the reflectance for diffuse light
+            self.U_top_per_B[block], self.U_bottom_per_B[block] = flux_per_B[:, 0, :], flux_per_B[:, N, :]
+            self.R_diffuse[block], self.U_bottom_per_E[block] = flux_per_E[:, 0], flux_per_E[:, N]
+
+            # scattered source in each layer
+            self.scattering_per_B[block] = self.calculate_scattering_source(flux_per_B, block)
+            self.scattering_per_E[block] = self.calculate_scattering_source(flux_per_E, block)
+            del flux_per_source, flux_per_B, flux_per_E
+
+        # the heating also as one matrix (i, l j), for the sum over l and j
+        self.heating_matrix = absorption_per_B.transpose(1, 0, 2).reshape(N, n_lam * N).copy()
 
         return absorption_per_B
 
@@ -339,7 +358,7 @@ class RegolithResponse:
         self.heating_per_E, self.scattering_per_E = np.empty((n_lam, N)), np.empty((n_lam, N))
         self.U_top_per_B, self.U_bottom_per_B = np.empty((n_lam, N)), np.empty((n_lam, N))
         self.R_diffuse, self.U_bottom_per_E = np.empty(n_lam), np.empty(n_lam)
-        n_block = max(1, int(EXACT_BLOCK_BYTES / (8 * (N + 1)**2)))
+        n_block = max(1, int(BLOCK_BYTES / (8 * (N + 1)**2)))
 
         for first in range(0, n_lam, n_block):
             block = slice(first, first + n_block)

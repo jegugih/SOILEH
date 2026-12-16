@@ -308,11 +308,12 @@ def find_melt_edge(params, mu, disk_points, solve_regolith, solve_sintered, mu_s
 def solve_zones(params, response, n_mu, mu_sinter, mu_melt, solve_regolith, solve_sintered, rock_points, *, S, F_int, map_points):
     """
     puts the regolith (mu0 < mu_sinter), the rock and the melt (mu0 > mu_melt) on n_mu nodes each and solves their
-    points; returns the nodes, their weights, the zone of each and the points
+    points; returns the nodes, their weights, the mu0 that bound the zones that have nodes, the zone of each node and the points
     rock_points: the rock on the nodes of [mu_sinter, 1] if the test for melt solved it, else None
     """
 
-    mu, mu_weight, zone = make_zone_nodes([0.0, min(mu_sinter, mu_melt), mu_melt, 1.0], n_mu)
+    edges = [0.0, min(mu_sinter, mu_melt), mu_melt, 1.0]
+    mu, mu_weight, zone = make_zone_nodes(edges, n_mu)
     regolith_points = map_points(solve_regolith, mu[zone == REGOLITH])
 
     # the rock tested for melt is on the nodes of its zone already, unless melt has taken part of it
@@ -323,7 +324,7 @@ def solve_zones(params, response, n_mu, mu_sinter, mu_melt, solve_regolith, solv
               if kind == MELT else next(rock_points) if kind == ROCK else next(regolith_points)
               for mu0, kind in zip(mu, zone)]
 
-    return mu, mu_weight, zone, points
+    return mu, mu_weight, np.unique(edges), zone, points
 
 
 def summarize_melt(params, response, tested, mu, zone, disk_points, *, S, F_int):
@@ -365,7 +366,8 @@ def replace_hot_surface(params, response, mu, mu_weight, disk_points, solve_rego
     exceeds sinter_T, and melt where the surface there, rock or regolith, exceeds melt_T
     solve_regolith(mu0, observed=True), solve_sintered(mu0, observed=True): solve a disk point of the loose regolith and of
     the rock; observed=False leaves out what the observers need, for the points that only their temperatures are wanted of
-    returns the new nodes, weights and disk points, and the diagnostics of the sintering and of the melt (None if off)
+    returns the new nodes, their weights, the mu0 that bound the zones, the disk points, and the diagnostics of the
+    sintering and of the melt (None if off)
     map_points: applies a function to several mu0 in order, e.g. the map of a thread pool
     """
 
@@ -381,9 +383,9 @@ def replace_hot_surface(params, response, mu, mu_weight, disk_points, solve_rego
             mu_melt = tested["mu_edge"]
 
     # the regolith, the rock and the melt on their own nodes
-    zone = np.full(n_mu, REGOLITH)
+    zone, mu_edges = np.full(n_mu, REGOLITH), np.array([0.0, 1.0])
     if mu_sinter < 1.0 or mu_melt < 1.0:
-        mu, mu_weight, zone, disk_points = solve_zones(params, response, n_mu, mu_sinter, mu_melt, solve_regolith, solve_sintered,
+        mu, mu_weight, mu_edges, zone, disk_points = solve_zones(params, response, n_mu, mu_sinter, mu_melt, solve_regolith, solve_sintered,
                                                        rock_points, S=S, F_int=F_int, map_points=map_points)
 
     # shares of the dayside, per horizontal area
@@ -392,4 +394,4 @@ def replace_hot_surface(params, response, mu, mu_weight, disk_points, solve_rego
     if tested is not None:
         melt = summarize_melt(params, response, tested, mu, zone, disk_points, S=S, F_int=F_int)
 
-    return mu, mu_weight, disk_points, sinter, melt
+    return mu, mu_weight, mu_edges, disk_points, sinter, melt

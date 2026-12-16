@@ -315,8 +315,9 @@ def describe_solution(solution):
     energy_ratio = solution["energy_ratio"]
     sinter, melt = solution["sinter"], solution["melt"]
 
-    # every point that was solved for it: the day side, the twilight zone, and for a phase curve the night side
-    points = solution["disk_points"] + solution["twilight_points"]
+    # every point that was solved for it: the day side, the twilight zone, and for a phase curve its thin crescents and
+    # the night side
+    points = solution["disk_points"] + solution["twilight_points"] + solution.get("crescent_points", [])
     if solution.get("night_point") is not None:
         points = points + [solution["night_point"]]
 

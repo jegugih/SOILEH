@@ -48,13 +48,15 @@ The shadow-hiding surge is normalized (`shoe_conserve = True`, the default) and 
 
 ## Numerical issues
 
-- **Thin crescents.** The disk is sampled at `n_mu` Gauss nodes in μ0, which miss a crescent thinner than their spacing
-  near the terminator. With `n_mu = 7` on a smooth surface under a point star, the phase curve is off by −3% at 150°, +4%
-  at 170°, +18% at 175°, and is zero at 179°. Raise `n_mu` for phase angles beyond about 150°.
+- **Thin crescents.** The cut of the observer's horizon through the disk is integrated exactly, and a crescent that holds
+  fewer than three of the `n_mu` rings gets five of its own. With `n_mu = 7` the phase curve is within 0.04% of a fine
+  disk up to 120° and within 0.6% beyond in thermal light. Reflected light of a rough surface under a point star is off
+  by up to 2.6% at 160–175° (0.7% under the stellar disk). Where melt reaches the terminator, a thin crescent keeps the
+  disk's rings, and where the horizon leaves one or two rings of a sintered or molten cap in sight, those carry it alone.
 - **Stellar disk and twilight zone.** With `soft_shadows`, the star is 2 × 3 sources and the twilight zone past the
   terminator is 4 rings, whatever `n_mu` is. For a star of angular radius 11° and a smooth surface, the thermal light
   against 16 × 24 sources and 24 rings is within 0.1% up to a phase angle of 90°, −0.6% at 150°, −2% at 170° and +5% at
   180° (0.02 ppm at 15 µm). The numbers are `N_DISK_RADII` and `N_DISK_ANGLES` in `stellar_disk.py` and
   `N_TWILIGHT_RINGS` in `disk.py`, not parameters.
-- **Memory of the two-stream solve.** It builds dense matrices for all wavelengths at once, 8 `n_lam` (2 `n_layers` + 2)²
-  bytes: 4.9 GiB for 1,600 wavelengths and 320 layers. `exact_angles = True` works through the wavelengths in blocks.
+- **Memory.** A column response keeps three arrays of 8 `n_lam` `n_layers`² bytes. Building it takes 5.7 GiB for 1,600
+  wavelengths and 320 layers, and 0.7 GiB for 80 layers.

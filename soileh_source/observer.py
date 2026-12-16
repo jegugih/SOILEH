@@ -56,6 +56,34 @@ def calculate_interpolation_weights(exit_cosines):
 
 
 # ---------------------------------------------------------------- where the observers stand
+def find_horizon_azimuth(mu0, alpha):
+    """
+    returns the azimuth psi_max [rad] at which the ring at mu0 crosses the horizon of the observer at phase angle alpha
+    [rad], mu = 0: the observer sees the arc |psi| < psi_max; pi for a ring seen whole, 0 for one not seen
+    mu0 and alpha must broadcast against each other
+    """
+
+    sin_zenith = np.sqrt(1 - mu0**2)
+    cos_alpha, sin_alpha = np.cos(alpha), np.sin(alpha)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        cos_psi_max = np.where(sin_zenith * sin_alpha > 0, -mu0 * cos_alpha / (sin_zenith * sin_alpha),
+                               np.where(mu0 * cos_alpha > 0, -1.0, 1.0))
+
+    return np.arccos(np.clip(cos_psi_max, -1.0, 1.0))
+
+
+def calculate_ring_visibility(mu0, alpha):
+    """
+    returns what the observer at each phase angle alpha [rad] (a) sees of the rings at mu0 (k) of a smooth sphere of unit
+    intensity, (a, k): the integral of mu over the arc of the ring above the observer's horizon; 2 pi mu0 at zero phase
+    """
+
+    mu0, alpha = np.asarray(mu0, dtype=float)[None, :], np.asarray(alpha, dtype=float)[:, None]
+    psi_max = find_horizon_azimuth(mu0, alpha)
+
+    return 2 * (mu0 * np.cos(alpha) * psi_max + np.sqrt(1 - mu0**2) * np.sin(alpha) * np.sin(psi_max))
+
+
 def make_ring_nodes(mu0, alpha):
     """
     returns mu, Delta [rad] and the weights of Gauss nodes on the part of the ring at mu0 that the observer sees, for each
@@ -66,10 +94,7 @@ def make_ring_nodes(mu0, alpha):
     cos_alpha, sin_alpha = np.cos(alpha)[:, None], np.sin(alpha)[:, None]
 
     # azimuth where the ring crosses the observer's horizon, mu = 0
-    with np.errstate(divide="ignore", invalid="ignore"):
-        cos_psi_max = np.where(sin_zenith * sin_alpha > 0, -mu0 * cos_alpha / (sin_zenith * sin_alpha),
-                               np.where(mu0 * cos_alpha > 0, -1.0, 1.0))
-    psi_max = np.arccos(np.clip(cos_psi_max, -1.0, 1.0))
+    psi_max = find_horizon_azimuth(mu0, alpha[:, None])
 
     # Gauss nodes on the arc seen, twice for the mirror half
     node, node_weight = grids.make_gauss_nodes(N_RING_NODES)
