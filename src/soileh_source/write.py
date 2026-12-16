@@ -64,7 +64,13 @@ def make_header(params, out, solution):
     its melt and, for the eclipse spectrum, its beaming; solution: out["eclipse"] or out["phase_curve"]
     """
 
-    header = (f"optics = {params['optics_file']}; star = {params['stellar_file']}; "
+    weathered = ""
+    if params["weathering_fraction"] > 0:
+        weathered = (f", weathered by {params['weathering_fraction']:g} of {params['weathering_file']} in the "
+                     f"{params['weathering_site']}")
+        if params["weathering_site"] == "grains":
+            weathered += f" (grain_size = {params['grain_size']:g} um, grain_n = {params['grain_n']:g})"
+    header = (f"optics = {params['optics_file']}{weathered}; star = {params['stellar_file']}; "
               f"Rstar = {params['Rstar']} R_sun, Rp = {params['Rp']} R_earth, "
               f"a = {params['a']} AU, k_cond = {params['k_cond']} W/m/K, T_int = {params['T_int']} K, "
               f"rms = {params['rms']} deg one-directional (total {facets.convert_rms_to_total(params['rms']):.2f} deg), "
@@ -311,6 +317,8 @@ def make_metadata(params, out):
                         disk_angles=stellar_disk.N_DISK_ANGLES, shadow_levels=facets.N_SHADOW_LEVELS,
                         twilight_rings=disk.N_TWILIGHT_RINGS),
         star_radius_deg=np.degrees(out["theta_star"]), eclipse=None, phase_curve=None)
+    if params["weathering_file"] is not None:
+        metadata["inputs"]["weathering"] = dict(file=params["weathering_file"], sha256=hash_file(params["weathering_file"]))
 
     # the eclipse spectrum: each lit facet seen along its own incidence, or from the center of a stellar disk
     if out["eclipse"] is not None:

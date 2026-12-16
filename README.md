@@ -162,6 +162,28 @@ By default, `soft_shadows="auto"` and `lit_sky_fractions="auto"` use a point sou
 
 Set `melt_T` in K to specify the temperature of the solidus. Disk points with facet-mean temperature exceeding this chosen temperature will be replaced with the melt. By default the hottest layer in the column sets the threshold. Use `melt_test="surface"` to check the top layer only, or `melt_replace=False` to report melt fractions only without the replacement.
 
+### Space weathering
+
+Set `weathering_fraction` to darken the regolith with an agent in particles much smaller than the wavelength, such as nanophase iron or fine graphite ([Hapke 2001](https://doi.org/10.1029/2000JE001338)). The fraction is the volume of the agent per volume of grains. `weathering_file` is a table of the agent's optical constants (see below), and `weathering_site` sets where the agent sits:
+
+- `"grains"` (default): inside the grains. The single-scattering albedo falls toward the grain's surface reflection, and the extinction length stays. Set `grain_size` in µm, the mean path of light through a grain, which is about its diameter. `grain_n` is the refractive index of the grains (default 1.6).
+- `"medium"`: as separate fines between the grains. Their absorption is added to the medium, so the albedo and the extinction length both fall. The fines fill `1 - porosity` of the regolith.
+
+SOILEH does not include optical constants. The file needs wavelength in microns, n and k on each row; any other line is skipped, so a record of the [refractiveindex.info database](https://refractiveindex.info) (public domain) can be used as it is downloaded. For example, from the tables of [Querry (1985)](https://apps.dtic.mil/sti/citations/ADA158623):
+
+- iron: [page](https://refractiveindex.info/?shelf=main&book=Fe&page=Querry), [file](https://raw.githubusercontent.com/polyanskiy/refractiveindex.info-database/master/database/data/main/Fe/nk/Querry.yml)
+- graphite: [file](https://raw.githubusercontent.com/polyanskiy/refractiveindex.info-database/master/database/data/main/C/nk/Querry-DixonKS2.yml)
+
+```python
+params.update(
+    weathering_fraction=0.005,
+    weathering_file="Querry.yml",
+    grain_size=40.0,
+)
+```
+
+These tables cover 0.21–55.6 µm, and SOILEH holds the end values beyond them with a warning.
+
 ## Reading results
 
 `run_soileh` returns a dictionary. Spectral flux ratios are dimensionless. Multiply by $10^6$ for ppm.

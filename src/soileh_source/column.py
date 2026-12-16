@@ -678,8 +678,9 @@ def check_response(response, params, lam, dlam, omega_star, delta_star):
 
     omega = np.clip(omega_star, 0.0, MAX_OMEGA)
     z_max_mult, n_layers = pick_depth_grid(params, omega_star, delta_star)
-    same = dict(wavelengths=np.array_equal(response.lam, lam) and np.array_equal(response.dlam, dlam), optics_file=(np.array_equal(response.omega, omega)
-                                                                              and np.array_equal(response.delta_star, delta_star)),
+    same_optics = np.array_equal(response.omega, omega) and np.array_equal(response.delta_star, delta_star)
+    same = dict(wavelengths=np.array_equal(response.lam, lam) and np.array_equal(response.dlam, dlam),
+                **{"optics_file or weathering": same_optics},
                 k_cond=response.k_cond == params["k_cond"], n_layers=response.n_layers == n_layers,
                 dz_top_frac=response.dz_top_frac == params["dz_top_frac"], z_max_mult=response.z_max_mult == z_max_mult,
                 exact_angles=response.exact_angles == bool(params["exact_angles"]))

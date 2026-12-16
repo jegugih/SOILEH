@@ -20,6 +20,13 @@ PARAMS = dict(                # units and meaning beside each
     soft_shadows="auto",      # True: light and shadows of the stellar disk (limb darkening ld_u); False: of a point at its center;
                               # "auto": True for the phase curve, False for the eclipse spectrum
 
+    weathering_fraction=0.0,  # space weathering: volume of a dark agent, e.g. nanophase iron or graphite, per volume of grains
+    weathering_file=None,     # optical constants of the agent: col 1 wavelength [um], col 2 n, col 3 k
+    weathering_site="grains", # where the agent sits: "grains" inside them (omega* falls), "medium" as fines between them
+                              # (absorption is added to the medium, so delta* falls too)
+    grain_size=None,          # [um] mean path of light through a grain, about its diameter; for weathering inside the grains
+    grain_n=1.6,              # refractive index of the grains, for weathering inside them
+
     lam_min=0.2, lam_max=200.0, n_lam=1600,          # [um], log-spaced
     n_layers=80, dz_top_frac=0.05, z_max_mult=10.0,  # depth grid; z_max_mult = None: deep enough for diffuse light at every wavelength;
                                                      # n_layers = None: fine enough for that depth and the brightest omega*, 80 to 320
@@ -31,7 +38,7 @@ PARAMS = dict(                # units and meaning beside each
     phase_c=None,             # c in [-1, 1], c > 0 backscattering; None = hockey stick c(b)
     shoe_B0=None,             # shadow-hiding amplitude; None = from shoe_S0; 0 = off
     shoe_S0=0.053,            # S(0) of Hapke 1986 Eq. 53 (Fresnel, n = 1.6): B_S0 = min(1, S0 / (omega p(0)))
-    porosity=0.7,             # porosity at the surface; sets h_S
+    porosity=0.7,             # porosity at the surface; sets h_S, and how much of the regolith weathering fines fill
     shoe_Y=1.0,               # size-distribution factor, h_S = -(3/8) Y ln(porosity)
     shoe_h=None,              # [rad]; None = from porosity and shoe_Y
     shoe_conserve=True,       # surge redistributes single scattering (energy conserved); False = additive
@@ -61,9 +68,10 @@ BOUNDS = dict(Rstar=(0, False, None, False), Rp=(0, False, None, False), a=(0, F
               stellar_flux_scale=(0, False, None, False), lam_min=(0, False, None, False), lam_max=(0, False, None, False),
               n_lam=(1, True, None, False), dz_top_frac=(0, False, None, False), n_mu=(1, True, None, False),
               n_theta=(1, True, None, False), n_phi=(1, True, None, False), porosity=(0, False, 1, True),
-              melt_n=(1, True, None, False), ld_u=(0, True, 1, True))
+              melt_n=(1, True, None, False), ld_u=(0, True, 1, True), weathering_fraction=(0, True, 1, False),
+              grain_n=(1, False, None, False))
 OPTIONAL_BOUNDS = dict(z_max_mult=(0, False, None, False), n_layers=(1, True, None, False), n_threads=(1, True, None, False),
-                       melt_T=(0, False, None, False))
+                       melt_T=(0, False, None, False), grain_size=(0, False, None, False))
 
 
 class Lighting(NamedTuple):
@@ -129,3 +137,11 @@ def check_parameters(params):
         raise ValueError(f"melt_test must be 'column' or 'surface', not {params['melt_test']!r}")
     if not params["return_eclipse"] and params["phase_curve_angles"] is None:
         raise ValueError("return_eclipse = False leaves nothing to calculate without phase_curve_angles")
+
+    # weathering needs the optical constants of its agent and, inside the grains, their size
+    if params["weathering_site"] not in ("grains", "medium"):
+        raise ValueError(f"weathering_site must be 'grains' or 'medium', not {params['weathering_site']!r}")
+    if params["weathering_fraction"] > 0 and params["weathering_file"] is None:
+        raise ValueError("weathering_fraction > 0 needs weathering_file, the optical constants n and k of the agent")
+    if params["weathering_fraction"] > 0 and params["weathering_site"] == "grains" and params["grain_size"] is None:
+        raise ValueError("weathering inside the grains needs grain_size [um], the mean path of light through a grain")

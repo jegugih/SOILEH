@@ -31,6 +31,7 @@ from soileh_source import planck
 from soileh_source import read
 from soileh_source import scattering
 from soileh_source import stellar_disk
+from soileh_source import weathering
 from soileh_source import write
 from soileh_source.parameters import PARAMS, Lighting, check_parameter_names, check_parameters, pick_light_options
 
@@ -47,7 +48,8 @@ def run_soileh(params, response=None, verbose=True, check_response=True):
     = (Rp/R*)^2 Fp/F* with depth_thermal and depth_reflected, the planet's flux Fp [W m^-2 um^-1], Tb [K] and the albedos;
     disk_points, the solved columns of each disk point; and "eclipse" and "phase_curve", the two solutions of the disk,
     each with its own lighting and diagnostics (None if not asked for)
-    response: a RegolithResponse to reuse between models with the same optics, grids and column parameters
+    response: a RegolithResponse to reuse between models with the same optics, grids and column parameters; build it from
+    the optics after weathering (weathering.weather_optics)
     check_response: False accepts a response built from something else, e.g. optics that are not in a file
     """
 
@@ -57,10 +59,11 @@ def run_soileh(params, response=None, verbose=True, check_response=True):
             warnings.simplefilter("error", column.ConvergenceWarning)
             return run_soileh(dict(params, strict=False), response, verbose, check_response)
 
-    # read the star and the regolith optics onto the wavelength grid [um]
+    # read the star and the regolith optics onto the wavelength grid [um], then weather the regolith
     lam, dlam, lam_edges = grids.make_wavelength_grid(params)
     F_star = read.read_stellar_flux(params["stellar_file"], lam_edges, params["stellar_flux_scale"])
     omega_star, delta_star = read.read_regolith_optics(params["optics_file"], lam)
+    omega_star, delta_star = weathering.weather_optics(params, lam, omega_star, delta_star)
 
     # build what all disk points share: the column response and the corrections to the reflected light
     if response is None:

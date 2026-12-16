@@ -35,6 +35,36 @@ def read_metadata(path):
         return json.load(file)
 
 
+def read_optical_constants(path, lam):
+    """
+    reads the refractive index n and the extinction coefficient k of a material, interpolated to lam [um]
+    only the lines with three numbers count: wavelength [um], n and k; any other line is skipped, so that a record of
+    the refractiveindex.info database reads as it is downloaded
+    """
+
+    rows = []
+    with open(path) as file:
+        for line in file:
+            fields = line.replace(",", " ").split()
+            try:
+                rows.append([float(field) for field in fields] if len(fields) == 3 else None)
+            except ValueError:
+                rows.append(None)
+    table = np.array([row for row in rows if row is not None])
+    if table.shape[0] < 2:
+        raise ValueError(f"{path} has no table of wavelength, n and k")
+    table = table[np.argsort(table[:, 0])]
+    lam_file = table[:, 0]
+
+    # warn where the grid reaches beyond the table
+    if lam.min() < lam_file[0] or lam.max() > lam_file[-1]:
+        warnings.warn(f"optical constants cover {lam_file[0]}-{lam_file[-1]} um; edge values used outside "
+                      f"(grid {lam.min():.2f}-{lam.max():.1f} um)")
+
+    # linear in the logarithm of the wavelength
+    return np.interp(np.log(lam), np.log(lam_file), table[:, 1]), np.interp(np.log(lam), np.log(lam_file), table[:, 2])
+
+
 def read_regolith_optics(path, lam):
     """ reads the single-scattering albedo omega* and the extinction length delta* [um], interpolated to lam [um] """
 
