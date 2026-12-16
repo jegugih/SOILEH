@@ -11,15 +11,15 @@ from typing import Optional
 
 import numpy as np
 
-from source import grids
-from source import sinter_melt
-from source import observables
-from source import observer
-from source import planck
-from source import scattering
+from soileh_source import grids
+from soileh_source import sinter_melt
+from soileh_source import observables
+from soileh_source import observer
+from soileh_source import planck
+from soileh_source import scattering
 
 # the names that moved to observer.py, kept here for the scripts that look for them in this module
-from source.observer import (EXIT_PANEL_EDGES, N_EXIT_NODES, N_RING_NODES, build_view_weights,
+from soileh_source.observer import (EXIT_PANEL_EDGES, N_EXIT_NODES, N_RING_NODES, build_view_weights,
                                     calculate_interpolation_weights, make_exit_nodes, make_ring_nodes, sum_seen_flux,
                                     sum_seen_pool, tabulate_emission, tabulate_single_scattering)
 

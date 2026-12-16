@@ -9,8 +9,8 @@ from typing import Optional
 
 import numpy as np
 
-from source import grids
-from source import stellar_disk
+from soileh_source import grids
+from soileh_source import stellar_disk
 
 MIN_SHADOWED_SHARE = 1e-12      # smallest shadowed share of a tilt bin's area that gets its own column
 N_LIGHT_SKY_MU, N_LIGHT_SKY_AZIMUTH = 16, 16     # Gauss nodes of the sky fractions by light: per panel in mu, and in azimuth

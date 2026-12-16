@@ -16,24 +16,24 @@ import warnings
 from concurrent.futures import ThreadPoolExecutor
 
 # the scripts reach all modules through this file, e.g. so.read, so.pc and so.PARAMS
-from source import column
-from source import contribution
-from source import disk
-from source import disk_point
-from source import facets
-from source import grids
-from source import sinter_melt
-from source import observables
-from source import observer
-from source import phase_curve
-from source import phys_const as pc
-from source import planck
-from source import read
-from source import scattering
-from source import stellar_disk
-from source import weathering
-from source import write
-from source.parameters import (PARAMS, Lighting, check_parameter_names, check_parameters, list_sintered_parameters,
+from soileh_source import column
+from soileh_source import contribution
+from soileh_source import disk
+from soileh_source import disk_point
+from soileh_source import facets
+from soileh_source import grids
+from soileh_source import sinter_melt
+from soileh_source import observables
+from soileh_source import observer
+from soileh_source import phase_curve
+from soileh_source import phys_const as pc
+from soileh_source import planck
+from soileh_source import read
+from soileh_source import scattering
+from soileh_source import stellar_disk
+from soileh_source import weathering
+from soileh_source import write
+from soileh_source.parameters import (PARAMS, Lighting, check_parameter_names, check_parameters, list_sintered_parameters,
                                       pick_light_options)
 
 # results of the eclipse spectrum that have no meaning without one, and those that describe the disk behind any result

@@ -8,13 +8,13 @@ import subprocess
 
 import numpy as np
 
-from source import column
-from source import disk
-from source import disk_point
-from source import facets
-from source import observer
-from source import phase_curve
-from source import stellar_disk
+from soileh_source import column
+from soileh_source import disk
+from soileh_source import disk_point
+from soileh_source import facets
+from soileh_source import observer
+from soileh_source import phase_curve
+from soileh_source import stellar_disk
 
 # arrays of each disk point in {prefix}_columns.npz: name in the file, name in the code
 SAVED_COLUMN_ARRAYS = dict(T="T", c="cos_incidence", area="area", v="exchange_fraction", weight="visible_weight", it="tilt_bin")

@@ -4,10 +4,10 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from source import contribution
-from source import sinter_melt
-from source import phys_const as pc
-from source import planck
+from soileh_source import contribution
+from soileh_source import sinter_melt
+from soileh_source import phys_const as pc
+from soileh_source import planck
 
 
 @dataclass

@@ -9,9 +9,9 @@ import warnings
 
 import numpy as np
 
-from source import grids
-from source import phys_const as pc
-from source import planck
+from soileh_source import grids
+from soileh_source import phys_const as pc
+from soileh_source import planck
 
 N_HEMISPHERE = 400              # Gauss nodes of the hemispherical reflectance
 

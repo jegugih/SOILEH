@@ -6,7 +6,7 @@ chi position angle about the center [rad], 0 toward the zenith; mu0: zenith cosi
 
 import numpy as np
 
-from source import grids
+from soileh_source import grids
 
 N_DISK_RADII, N_DISK_ANGLES = 2, 3      # Gauss nodes of the sources: in rho, and in chi on half the disk
 
