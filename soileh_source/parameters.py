@@ -30,15 +30,14 @@ PARAMS = dict(                # units and meaning beside each
     weathering_file=None,     # optical constants of the agent: col 1 wavelength [um], col 2 n, col 3 k
     weathering_site="inside", # where the agent sits: "inside" the grains (omega* falls), or "between" them as fines
                               # (absorption is added to the medium, so delta* falls too)
-    grain_size=None,          # [um] mean path of light through a grain, about its diameter; for weathering inside the grains
+    grain_size=None,          # [um] mean path of light through a grain, about its diameter; for weathering inside the grains;
+                              # "file": as a comment line of the optics table says, "# grain_size = ..."
     grain_n=1.6,              # refractive index of the grains, for weathering inside them
 
     lam_min=0.2, lam_max=200.0, n_lam=1600,          # [um], log-spaced
-    n_layers=None, dz_top_frac=0.05, z_max_mult=None,  # depth grid; z_max_mult = None: deep enough for diffuse light at every
-                                                       # wavelength, or the depth in units of the largest delta*; n_layers = None:
-                                                       # fine enough for that depth and the brightest omega*, 80 to 320, or their number
-    exact_angles=True,        # column radiation exact in angle (isotropic scattering); False: two-stream, ~2 s less per response,
-                              # with what is seen off the energy balance by several %
+    n_layers=80, dz_top_frac=0.05, z_max_mult=10.0,  # depth grid; z_max_mult = None: deep enough for diffuse light at every wavelength;
+                                                     # n_layers = None: fine enough for that depth and the brightest omega*, 80 to 320
+    exact_angles=False,       # column radiation exact in angle (isotropic scattering) instead of two-stream; ~2 s more per response
     n_mu=7, n_theta=8, n_phi=8,                      # disk nodes, facet tilt and azimuth bins
     n_threads=None,           # disk points solved at once, in threads; None = n_mu, up to the number of cores
 
@@ -46,7 +45,8 @@ PARAMS = dict(                # units and meaning beside each
     phase_c=None,             # c in [-1, 1], c > 0 backscattering; None = hockey stick c(b)
     shoe_B0=None,             # shadow-hiding amplitude; None = from shoe_S0; 0 = off
     shoe_S0=0.053,            # S(0) of Hapke 1986 Eq. 53 (Fresnel, n = 1.6): B_S0 = min(1, S0 / (omega p(0)))
-    porosity=0.7,             # porosity at the surface; sets h_S, and how much of the regolith weathering fines fill
+    porosity=0.7,             # porosity at the surface; sets h_S, and how much of the regolith weathering fines fill;
+                              # "file": as a comment line of the optics table says, "# porosity = ..."
     shoe_Y=1.0,               # size-distribution factor, h_S = -(3/8) Y ln(porosity)
     shoe_h=None,              # [rad]; None = from porosity and shoe_Y
     shoe_conserve=True,       # surge redistributes single scattering (energy conserved); False = additive
@@ -85,12 +85,15 @@ BOUNDS = dict(Rstar=(0, False, None, False), Rp=(0, False, None, False), a=(0, F
               k_cond=(0, True, None, False), T_int=(0, True, None, False), rms=(0, True, 90, False),
               stellar_flux_scale=(0, False, None, False), lam_min=(0, False, None, False), lam_max=(0, False, None, False),
               n_lam=(1, True, None, False), dz_top_frac=(0, False, None, False), n_mu=(1, True, None, False),
-              n_theta=(1, True, None, False), n_phi=(1, True, None, False), porosity=(0, False, 1, True),
+              n_theta=(1, True, None, False), n_phi=(1, True, None, False), porosity=(0, True, 1, True),
               melt_n=(1, True, None, False), ld_u=(0, True, 1, True), weathering_fraction=(0, True, 1, False),
               grain_n=(1, False, None, False), sinter_k_cond=(0, True, None, False))
 OPTIONAL_BOUNDS = dict(z_max_mult=(0, False, None, False), n_layers=(1, True, None, False), n_threads=(1, True, None, False),
                        melt_T=(0, False, None, False), grain_size=(0, False, None, False), sinter_T=(0, False, None, False),
                        sinter_rms=(0, True, 90, False))
+
+
+TABLE_PROPERTIES = ("porosity", "grain_size")     # parameters that "file" takes from the optics table
 
 
 class Lighting(NamedTuple):
@@ -138,7 +141,8 @@ def list_blackbody_parameters(params):
     """
 
     return dict(params, optics_file=None, rms=0.0, phase_b=0.0, shoe_B0=0.0, cboe_B0=0.0, weathering_fraction=0.0, sinter_T=None,
-                melt_T=None, exact_angles=False, n_layers=1, dz_top_frac=BLACKBODY_DEPTH, z_max_mult=BLACKBODY_DEPTH)
+                melt_T=None, exact_angles=False, n_layers=1, dz_top_frac=BLACKBODY_DEPTH, z_max_mult=BLACKBODY_DEPTH,
+                porosity=PARAMS["porosity"], grain_size=None)
 
 
 def check_parameter_names(params):
@@ -149,28 +153,46 @@ def check_parameter_names(params):
         raise ValueError(f"unknown parameter(s): {', '.join(unknown)}; see soileh.PARAMS for the valid names")
 
 
+def check_bounds(params, name):
+    """ raises an error if the number params[name] lies outside its bounds; None passes where it is allowed, and "file" where it is """
+
+    value = params[name]
+    if (value is None and name in OPTIONAL_BOUNDS) or (name in TABLE_PROPERTIES and isinstance(value, str) and value == "file"):
+        return
+    lowest, lowest_allowed, highest, highest_allowed = BOUNDS[name] if name in BOUNDS else OPTIONAL_BOUNDS[name]
+    inside = not isinstance(value, str) and value == value and abs(value) != float("inf")
+    if inside and lowest is not None:
+        inside = value >= lowest if lowest_allowed else value > lowest
+    if inside and highest is not None:
+        inside = value <= highest if highest_allowed else value < highest
+    if not inside:
+        raise ValueError(f"{name} = {value!r} is outside its range")
+
+
+def fill_table_properties(params, properties, path):
+    """
+    returns params with each of porosity and grain_size that is "file" replaced by what the optics table at path says of it
+    properties: from read.read_table_properties(path); an error if the table doesn't give one that is asked for
+    """
+
+    asked = [name for name in TABLE_PROPERTIES if isinstance(params[name], str) and params[name] == "file"]
+    missing = [name for name in asked if properties[name] is None]
+    if missing:
+        raise ValueError(f"{' and '.join(missing)} = 'file', but {path} has no comment line that gives "
+                         f"{' and '.join(f'{name} = a number' for name in missing)}")
+    params = dict(params, **{name: properties[name] for name in asked})
+    for name in asked:
+        check_bounds(params, name)
+
+    return params
+
+
 def check_parameters(params):
     """ raises an error if params has an unknown name or a value that no run can use """
 
     check_parameter_names(params)
-
-    def check_bounds(name, bounds):
-        """ raises an error if the number params[name] lies outside its bounds """
-        lowest, lowest_allowed, highest, highest_allowed = bounds
-        value = params[name]
-        inside = value == value and abs(value) != float("inf")
-        if lowest is not None:
-            inside = inside and (value >= lowest if lowest_allowed else value > lowest)
-        if highest is not None:
-            inside = inside and (value <= highest if highest_allowed else value < highest)
-        if not inside:
-            raise ValueError(f"{name} = {value!r} is outside its range")
-
-    for name, bounds in BOUNDS.items():
-        check_bounds(name, bounds)
-    for name, bounds in OPTIONAL_BOUNDS.items():
-        if params[name] is not None:
-            check_bounds(name, bounds)
+    for name in list(BOUNDS) + list(OPTIONAL_BOUNDS):
+        check_bounds(params, name)
 
     if not params["lam_min"] < params["lam_max"]:
         raise ValueError(f"lam_min = {params['lam_min']} must be below lam_max = {params['lam_max']}")

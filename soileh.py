@@ -33,8 +33,9 @@ from soileh_source import scattering
 from soileh_source import stellar_disk
 from soileh_source import weathering
 from soileh_source import write
-from soileh_source.parameters import (PARAMS, Lighting, check_parameter_names, check_parameters, list_blackbody_parameters,
-                                      list_sintered_parameters, pick_light_options)
+from soileh_source.parameters import (PARAMS, TABLE_PROPERTIES, Lighting, check_parameter_names, check_parameters,
+                                      fill_table_properties, list_blackbody_parameters, list_sintered_parameters,
+                                      pick_light_options)
 
 # results of the eclipse spectrum that have no meaning without one, and those that describe the disk behind any result
 ECLIPSE_RESULTS = ("depth", "depth_thermal", "depth_reflected", "Fp", "Fp_thermal", "Fp_reflected", "Tb", "Tb_thermal", "beaming",
@@ -78,6 +79,12 @@ def solve_planet(params, response, verbose, check_response, sintered_response):
     # not to be checked brings its own optics
     lam, dlam, lam_edges = grids.make_wavelength_grid(params)
     F_star = read.read_stellar_flux(params["stellar_file"], lam_edges, params["stellar_flux_scale"])
+    # the porosity and the grain size as the optics table gives them, where "file" asks for that
+    if any(isinstance(params[name], str) for name in TABLE_PROPERTIES):
+        if params["optics_file"] is None:
+            raise ValueError("porosity or grain_size = 'file' needs optics_file, the table that gives them")
+        params = fill_table_properties(params, read.read_table_properties(params["optics_file"]), params["optics_file"])
+
     if params["blackbody"]:
         omega_star, delta_star = column.make_blackbody_optics(lam)
     elif response is not None and not check_response:

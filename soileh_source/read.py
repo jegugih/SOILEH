@@ -1,6 +1,7 @@
 """ reads the input files onto the wavelength grid """
 
 import json
+import re
 import warnings
 
 import numpy as np
@@ -94,6 +95,25 @@ def read_optical_constants(path, lam):
 
     # linear in the logarithm of the wavelength
     return np.interp(np.log(lam), np.log(lam_file), table[:, 1]), np.interp(np.log(lam), np.log(lam_file), table[:, 2])
+
+
+def read_table_properties(path):
+    """
+    reads what an optics table says of its grains in its comment lines, as a dict: porosity, and grain_size [um]; None
+    where the table doesn't give one
+    a comment line gives them as name = number, e.g. "# porosity = 0.7, grain_size = 40"; the last one counts
+    """
+
+    properties = dict(porosity=None, grain_size=None)
+    with open(path, errors="replace") as file:
+        for line in file:
+            if line.lstrip().startswith("#"):
+                for name in properties:
+                    found = re.search(rf"\b{name}\s*=\s*([-+]?[0-9.]+(?:[eE][-+]?[0-9]+)?)", line)
+                    if found:
+                        properties[name] = float(found.group(1))
+
+    return properties
 
 
 def read_regolith_optics(path, lam):
