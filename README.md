@@ -163,7 +163,7 @@ Start with a copy of [`soileh.PARAMS`](soileh_source/parameters.py), which conta
 
 ### Eclipse and phase geometry
 
-The eclipse spectrum uses a dayside view with the thermal emission and reflected-light phase correction evaluated at **first contact** by default, because you don't see the planet at zero phase if it is eclipsing (duh). Set `eclipse_phase_angle=0` for exactly zero-phase, especially if you are comparing to other models that assume a uniform dayside. For the actual visible portion of the planet at a specified phase, use the phase curve. Angles are in degrees, with 0° at full phase (eclipse) and 180° at new phase (transit).
+The eclipse spectrum uses a dayside view with the thermal emission and reflected-light phase correction evaluated at **first contact** by default, because you don't see the planet at zero phase if it is eclipsing (duh). Set `eclipse_phase_angle=0` for exactly zero-phase, especially if you are comparing to other models that assume a uniform dayside. To see the planet at several phases, use the phase curve. Angles are in degrees, with 0° at full phase (eclipse) and 180° at new phase (transit).
 
 ```python
 params.update(
@@ -174,7 +174,7 @@ curve = soileh.run_soileh(params, verbose=False)["phase_curve"]
 FpFs_phase_curve_ppm = 1e6 * curve["flux_ratio"]  # shape (number of angles, number of wavelengths)
 ```
 
-FYI, `eureka`with `batman_ecl` alone returns the *average* flux over the *out-of-eclipse* baseline as `fp`, but `batman_ecl` with `sinusoid_pc` returns the extrapolated mid-eclipse as `fp`. Check what your light curve model does this, but note that all of this really only matters for very close-in planets.
+FYI, `eureka` with `batman_ecl` alone returns the *average* flux over the *out-of-eclipse* baseline as `fp`, but `batman_ecl` with `sinusoid_pc` returns the extrapolated mid-eclipse as `fp`. Check what exactly your light curve model does, but note that all of this really only matters for very close-in planets.
 
 ## Space weathering, sintering, and melting
 
