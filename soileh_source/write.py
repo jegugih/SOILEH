@@ -15,7 +15,7 @@ from soileh_source import facets
 from soileh_source import observer
 from soileh_source import phase_curve
 from soileh_source import stellar_disk
-from soileh_source.parameters import list_sintered_parameters
+from soileh_source.parameters import list_phase_curve_angles, list_sintered_parameters
 
 # arrays of each disk point in {prefix}_columns.npz: name in the file, name in the code
 SAVED_COLUMN_ARRAYS = dict(T="T", c="cos_incidence", area="area", v="exchange_fraction", weight="visible_weight", it="tilt_bin")
@@ -142,7 +142,7 @@ def print_phase_curve(out):
     curve = out["phase_curve"]
     bolometric = curve["Fp"] @ out["dlam"] / (2.0 / 3.0 * out["S_bol"] + out["F_int"])
 
-    print("[phase curve] F_p / (2/3 S + F_int) at " + ", ".join(f"{angle:g}" for angle in curve["phase_angle"]) + " deg: "
+    print("[phase curve] F_p / (2/3 S + F_int) at " + ", ".join(f"{angle:.4g}" for angle in curve["phase_angle"]) + " deg: "
           + ", ".join(f"{value:.4f}" for value in bolometric))
 
 
@@ -187,18 +187,23 @@ def write_albedos(prefix, header, out):
                       "lambda_um  A_g  A_s  A_obs")
 
 
-def write_phase_curve(prefix, header, out):
+def write_phase_curve(prefix, header, params, out):
     """ writes {prefix}_phase_curve.txt: (Rp/R*)^2 Fp/F* toward an observer at each phase angle, in all, thermal and reflected """
 
     curve = out["phase_curve"]
-    names = [f"{part}_{angle:g}deg" for part in ("all", "thermal", "reflected") for angle in curve["phase_angle"]]
+    labels, orbit = [f"{angle:g}deg" for angle in curve["phase_angle"]], ""
+    if curve["orbital_phase"] is not None:
+        labels = [f"phase{phase:g}" for phase in curve["orbital_phase"]]
+        orbit = (f"\norbital phases (0 at transit) of a circular orbit at inclination = {params['inclination']:g} deg, at the phase angles "
+                 + ", ".join(f"{angle:.4f}" for angle in curve["phase_angle"]) + " deg")
+    names = [f"{part}_{label}" for part in ("all", "thermal", "reflected") for label in labels]
     night_side = "heated by T_int" if curve["night_side"] else "dark"
     glint = ", ".join(f"{angle:g}" for angle in curve["phase_angle"][curve["glint"]]) or "none"
 
     np.savetxt(prefix + "_phase_curve.txt",
                np.column_stack([out["lam"], curve["flux_ratio"].T, curve["flux_ratio_thermal"].T, curve["flux_ratio_reflected"].T]),
                fmt="%.6e", header=header + f"\nphase curve: (Rp/R*)^2 Fp/F* toward an observer at each phase angle [deg]; night side "
-                                    f"{night_side}; melt glint at {glint} deg\nlambda_um  " + "  ".join(names))
+                                    f"{night_side}; melt glint at {glint} deg{orbit}\nlambda_um  " + "  ".join(names))
 
 
 def write_temperature_profiles(prefix, out):
@@ -378,6 +383,7 @@ def make_metadata(params, out):
     if out["phase_curve"] is not None:
         curve = out["phase_curve"]
         metadata["phase_curve"] = dict(describe_solution(curve), phase_angles_deg=curve["phase_angle"],
+                                       orbital_phases=curve["orbital_phase"],
                                        night_side="heated by T_int" if curve["night_side"] else "dark",
                                        glint_at_deg=curve["phase_angle"][curve["glint"]])
 
@@ -417,7 +423,7 @@ def list_output_files(params):
     if params["return_eclipse"]:
         endings += ["_spectrum.txt", "_albedo.txt"]
         endings += ["_contributions.npz"] * bool(params["return_contributions"])
-    endings += ["_Tprofiles.txt", "_columns.npz"] + ["_phase_curve.txt"] * (params["phase_curve_angles"] is not None)
+    endings += ["_Tprofiles.txt", "_columns.npz"] + ["_phase_curve.txt"] * (list_phase_curve_angles(params) is not None)
 
     return [prefix + ending for ending in endings + ["_metadata.json"]]
 
@@ -443,5 +449,5 @@ def write_outputs(params, out):
     write_temperature_profiles(prefix, out)
     write_columns(prefix, out)
     if out["phase_curve"] is not None:
-        write_phase_curve(prefix, make_header(params, out, out["phase_curve"]), out)
+        write_phase_curve(prefix, make_header(params, out, out["phase_curve"]), params, out)
     write_metadata(prefix, params, out)

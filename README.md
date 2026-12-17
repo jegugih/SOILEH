@@ -153,25 +153,27 @@ Start with a copy of [`soileh.PARAMS`](soileh_source/parameters.py), which conta
 | `k_cond`, `T_int` | Thermal conductivity in W m⁻¹ K⁻¹ and internal effective temperature in K |
 | `roughness_rms` | One-directional RMS slope in degrees. Zero gives a smooth sphere |
 | `roughness_length` | A horizontal size scale of facets in m, used to scale the lateral conduction; doesn't affect the beaming directly. Default `None` turns it off    |
-| `exact_angles` | Use the angular solution for isotropic scattering. The default uses two streams |
-| `phase_curve_angles`               | Angles at which phase curve is calculated. `None` turns off phase curve                                                                                |
+| `orbital_phases`, `inclination` | Orbital phases at which phase curve is calculated (default `None` turns off phase curve): 0 at transit, 0.5 at mid-eclipse, for a circular orbit at `inclination` in degrees (default: 90) |
+| `phase_curve_angles`                                | Angles at which phase curve is calculated instead of orbital phases (0 at edge-on eclipse). Default `None` turns off phase curve; set this or orbital phases, but not both.                                                                                                                                                                      |
 | `eclipse_phase_angle`                                   | The phase angle at which the eclipse is calculated. Default first contact (see below)                                                                                                                                                         |
 | `lam_min`, `lam_max`, `n_lam` | Logarithmic wavelength grid, by default 1,600 bins from 0.2 to 200 µm |
 | `n_mu`, `n_theta`, `n_phi` | Resolution of the planetary disk, facet tilt and facet azimuth. (7, 8, 8) is default |
 | `n_layers`, `z_max_mult` | Vertical resolution and depth. Set both to `None` for automatic selection |
+| `exact_angles`                         | Use the angular solution for isotropic scattering. The default uses two streams                                                                          |
 | `blackbody` | Set `True` to ignore most options and get a smooth, opaque, blackbody sphere       |
 
 ### Eclipse and phase geometry
 
-The eclipse spectrum uses a dayside view with the thermal emission and reflected-light phase correction evaluated at **first contact** by default, because you don't see the planet at zero phase if it is eclipsing (duh). Set `eclipse_phase_angle=0` for exactly zero-phase, especially if you are comparing to other models that assume a uniform dayside. To see the planet at several phases, use the phase curve. Angles are in degrees, with 0° at full phase (eclipse) and 180° at new phase (transit).
+The eclipse spectrum uses a dayside view with the thermal emission and reflected-light phase correction evaluated at **first contact** by default, because you don't see the planet at zero phase if it is eclipsing (well, unless it's grazing... but then why would anyone observe it?). Set `eclipse_phase_angle=0` for exactly zero phase, especially if you are comparing to other models that assume a uniform dayside. To see the planet at several phases, use the phase curve. Phase angles are in degrees, with 0° at full phase (eclipse) and 180° at new phase (transit), while orbital phases are unitless with 0.5 at eclipse and 0 at transit. 
 
 ```python
 params.update(
-    phase_curve_angles=[0.0, 30.0, 60.0, 90.0, 120.0, 150.0], # Default (None) will not calculate phase curve 
+    orbital_phases=[0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9],  # Default (None) will not calculate phase curve
+    inclination=88.0,
     return_eclipse=False,
 )
 curve = soileh.run_soileh(params, verbose=False)["phase_curve"]
-FpFs_phase_curve_ppm = 1e6 * curve["flux_ratio"]  # shape (number of angles, number of wavelengths)
+FpFs_phase_curve_ppm = 1e6 * curve["flux_ratio"]  # shape (number of phases, number of wavelengths)
 ```
 
 FYI, `eureka` with `batman_ecl` alone returns the *average* flux over the *out-of-eclipse* baseline as `fp`, but `batman_ecl` with `sinusoid_pc` returns the extrapolated mid-eclipse as `fp`. Check what exactly your light curve model does, but note that all of this really only matters for very close-in planets.
@@ -183,7 +185,7 @@ FYI, `eureka` with `batman_ecl` alone returns the *average* flux over the *out-o
 Set `weathering_fraction` to darken the regolith with an agent much smaller than the wavelength, such as nanophase iron or fine graphite ([Hapke 2001](https://doi.org/10.1029/2000JE001338)). The fraction is the volume of the agent per volume of grains. `weathering_file` is a table of the weathering agent's optical constants (see below), and `weathering_site` sets where the agent sits:
 
 - `"inside"` (default): inside the grains. The single-scattering albedo falls toward the grain's surface reflection, and the extinction length stays. Set `grain_size` in µm, the mean path of light through a grain, which is about its diameter. `grain_n` is the refractive index of the grains (default 1.6). Recommended for nanophase iron.
-- `"between"`: as separate fines between the grains. Their absorption is added to the medium, so the albedo and the extinction length both fall. The fines fill `1 - porosity` of the regolith. Recommended for graphite.
+- `"between"`: as separate fines between the grains. Their absorption is added to the medium, so the albedo and the extinction length both fall. The fines fill `1 - porosity` of the regolith. Recommended for fine graphite.
 
 Set `grain_size="file"` or `porosity="file"` to use the values in the optical tables automatically (note that `porosity` also sets the width of the opposition surge).
 
@@ -224,4 +226,4 @@ Similar to sintering, SOILEH allows for melting the surface where it is hot enou
 
 Set `out_prefix` to a non-empty string (e.g. `run`) to save files. The [writer](soileh_source/write.py) records parameters and input hashes in `run_metadata.json`, temperature profiles in `run_Tprofiles.txt` and column data in `run_columns.npz`. Depending on the requested calculations, it also writes `run_spectrum.txt`, `run_albedo.txt`, `run_phase_curve.txt` and layer contributions in `run_contributions.npz` (`return_contributions=True`).
 
-For scientific use, make sure to perform a sensitivity test to e.g. wavelength coverage, vertical resolution, disk sampling, and facet sampling to make sure enough points are used. Note that each facet has a steady-state, one-dimensional subsurface column. The columns of a disk point are coupled radiatively at the top, and by conduction through their mean column only. The model omits planet-scale heat transport between disk points, time-dependent heating, and (very thin) atmospheric transport. See [known_issues](docs/KNOWN_ISSUES.md) for details. Use at your own risk.
+For scientific use, make sure to perform a sensitivity test to e.g. wavelength coverage, vertical resolution, disk sampling, and facet sampling to make sure enough points are used. Note that each facet has a steady-state, one-dimensional subsurface column. The columns of a disk point are coupled radiatively at the top through a shared pool only, and by conduction through their mean column only. The model omits planet-scale heat transport between disk points, time-dependent heating, grazing geometry, ecentricity/libration, and (very thin) atmospheric transport, et cetera. See [known_issues](docs/KNOWN_ISSUES.md) for details. Use at your own risk.

@@ -17,6 +17,7 @@ from soileh_source import observables
 from soileh_source import observer
 from soileh_source import planck
 from soileh_source import scattering
+from soileh_source.parameters import list_phase_curve_angles
 
 # the names that moved to observer.py, kept here for the scripts that look for them in this module
 from soileh_source.observer import (EXIT_PANEL_EDGES, N_EXIT_NODES, N_RING_NODES, build_view_weights,
@@ -55,13 +56,13 @@ class PhaseGeometry:
 def prepare_phases(params, lam, backscatter, alpha_eclipse, theta_star):
     """
     returns the PhaseGeometry of a run: alpha_eclipse [rad], that of the eclipse spectrum, first (without return_eclipse,
-    left out), then params["phase_curve_angles"]; the disk points take it when they are solved
+    left out), then those of the phase curve (parameters.list_phase_curve_angles); the disk points take it when they are solved
     (disk_point.solve_disk_point), and keep what each ring sends to every alpha
     backscatter: the corrections to the reflected light of the surface that the points are of (scattering.build_backscatter)
     """
 
-    curve_angles = [] if params["phase_curve_angles"] is None else params["phase_curve_angles"]
-    alpha = np.radians(np.atleast_1d(np.asarray(curve_angles, dtype=float)))
+    curve_angles = list_phase_curve_angles(params)
+    alpha = np.zeros(0) if curve_angles is None else np.radians(curve_angles)
     if not np.all((alpha >= 0) & (alpha <= np.pi)):
         raise ValueError(f"phase_curve_angles must lie within 0-180 deg, not {params['phase_curve_angles']}")
     if params["return_eclipse"]:

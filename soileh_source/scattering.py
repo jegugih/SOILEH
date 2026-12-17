@@ -3,6 +3,8 @@ what the observer sees of the reflected light: phase function, opposition surge 
 symbols: g phase angle [rad], alpha observer phase angle [rad], theta_star angular radius of the star from the planet [rad]
 """
 
+import warnings
+
 import numpy as np
 
 from soileh_source import grids
@@ -210,6 +212,25 @@ def calculate_contact_angle(params):
     R_star, R_planet, a = params["Rstar"] * pc.R_SUN, params["Rp"] * pc.R_EARTH, params["a"] * pc.AU
 
     return np.arcsin(min((R_star + R_planet) / a, 1.0))
+
+
+def check_eclipse(params):
+    """
+    warns if an eclipse spectrum is asked for, but at this inclination the star never covers the planet, or only part of
+    it: depth is the flux of the whole planet, which the observed eclipse then doesn't show
+    """
+
+    if not params["return_eclipse"]:
+        return
+
+    R_star, R_planet, a = params["Rstar"] * pc.R_SUN, params["Rp"] * pc.R_EARTH, params["a"] * pc.AU
+    closest_separation = a * np.cos(np.radians(params["inclination"]))
+    if closest_separation >= R_star + R_planet:
+        warnings.warn(f"the planet is never eclipsed at inclination = {params['inclination']:g} deg; the eclipse spectrum is still the flux "
+                      "of the whole planet over the star's")
+    elif closest_separation > R_star - R_planet:
+        warnings.warn(f"the eclipse is grazing at inclination = {params['inclination']:g} deg: the star covers only part of the planet, and "
+                      "the eclipse spectrum is the flux of the whole planet over the star's")
 
 
 def calculate_eclipse_geometry(params):

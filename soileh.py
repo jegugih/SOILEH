@@ -15,6 +15,8 @@ import os
 import warnings
 from concurrent.futures import ThreadPoolExecutor
 
+import numpy as np
+
 # the scripts reach all modules through this file, e.g. so.read, so.pc and so.PARAMS
 from soileh_source import column
 from soileh_source import contribution
@@ -35,8 +37,8 @@ from soileh_source import stellar_disk
 from soileh_source import weathering
 from soileh_source import write
 from soileh_source.parameters import (PARAMS, TABLE_PROPERTIES, Lighting, check_parameter_names, check_parameters,
-                                      fill_table_properties, list_blackbody_parameters, list_sintered_parameters,
-                                      pick_light_options)
+                                      fill_table_properties, list_blackbody_parameters, list_phase_curve_angles,
+                                      list_sintered_parameters, pick_light_options)
 
 # results of the eclipse spectrum that have no meaning without one, and those that describe the disk behind any result
 ECLIPSE_RESULTS = ("depth", "depth_thermal", "depth_reflected", "Fp", "Fp_thermal", "Fp_reflected", "Tb", "Tb_thermal", "beaming",
@@ -107,6 +109,7 @@ def solve_planet(params, response, verbose, check_response, sintered_response):
         column.check_response(response, params, lam, dlam, omega_star, delta_star)
     system = observables.calculate_system(params, F_star, dlam)
     alpha, theta_star = scattering.calculate_eclipse_geometry(params)
+    scattering.check_eclipse(params)
     backscatter, backscatter_zero_phase = scattering.build_backscatter_for_run(params, lam, omega_star, delta_star, alpha, theta_star)
 
     # what a column sends along the exit nodes per unit source, for observers in any direction
@@ -123,7 +126,7 @@ def solve_planet(params, response, verbose, check_response, sintered_response):
 
     # solve the disk points in parallel threads (NumPy releases the GIL), and look at them from the phase angle of the
     # eclipse, which comes first, and from those of the phase curve
-    has_eclipse, has_phase_curve = bool(params["return_eclipse"]), params["phase_curve_angles"] is not None
+    has_eclipse, has_phase_curve = bool(params["return_eclipse"]), list_phase_curve_angles(params) is not None
     n_threads = params["n_threads"] or min(params["n_mu"], os.cpu_count())
     with ThreadPoolExecutor(n_threads) as threads:
         solution = disk.solve_disk(params, regolith, system, pick_light_options(params), theta_star=theta_star, sintered=sintered,
@@ -134,6 +137,9 @@ def solve_planet(params, response, verbose, check_response, sintered_response):
     observed_phases = None
     if has_phase_curve:
         observed_phases = phase_curve.pick_phase_angles(seen, slice(int(has_eclipse), None))
+        observed_phases["orbital_phase"] = None
+        if params["orbital_phases"] is not None:
+            observed_phases["orbital_phase"] = np.atleast_1d(np.asarray(params["orbital_phases"], dtype=float))
         observed_phases.update(observables.summarize_disk(solution, system, dlam))
         observed_phases["f_eff"] = observables.calculate_effective_f(
             observed_phases["Fp_thermal"] @ dlam, observed_phases["A_B"], observed_phases["starlight_caught"], system)

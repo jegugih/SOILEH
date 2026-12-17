@@ -54,6 +54,8 @@ PARAMS = dict(                # units and meaning beside each
     cboe_h=None,              # [rad]; None = lambda omega* / (4 pi delta*)
     eclipse_phase_angle=None, # [deg] phase angle at which the eclipse spectrum sees the planet; None = first contact
     phase_curve_angles=None,  # [deg] phase curve: the planet's flux at each of these phase angles, observer geometry in full; None = off
+    orbital_phases=None,      # phase curve at these orbital phases of a circular orbit instead: 0 at transit, 0.5 at mid-eclipse; None = off
+    inclination=90.0,         # [deg] of the orbit, for orbital_phases: 90 = edge-on, 0 = face-on
     finite_star=True,         # average the surge over the stellar disk
     ld_u=0.0,                 # linear limb darkening in that average
 
@@ -87,7 +89,7 @@ BOUNDS = dict(Rstar=(0, False, None, False), Rp=(0, False, None, False), a=(0, F
               n_lam=(1, True, None, False), dz_top_frac=(0, False, None, False), n_mu=(1, True, None, False),
               n_theta=(1, True, None, False), n_phi=(1, True, None, False), porosity=(0, True, 1, True),
               melt_n=(1, True, None, False), ld_u=(0, True, 1, True), weathering_fraction=(0, True, 1, False),
-              grain_n=(1, False, None, False), sinter_k_cond=(0, True, None, False))
+              inclination=(0, True, 90, True), grain_n=(1, False, None, False), sinter_k_cond=(0, True, None, False))
 OPTIONAL_BOUNDS = dict(eclipse_phase_angle=(0, True, 180, True),
                        z_max_mult=(0, False, None, False), n_layers=(1, True, None, False), n_threads=(1, True, None, False),
                        melt_T=(0, False, None, False), grain_size=(0, False, None, False), sinter_T=(0, False, None, False),
@@ -119,6 +121,21 @@ def pick_light_options(params):
                                              and list_sintered_parameters(params)["roughness_rms"] > 0)
 
     return Lighting(params["lit_sky_fractions"] and rough, params["soft_shadows"])
+
+
+def list_phase_curve_angles(params):
+    """
+    returns the phase angles [deg] of the phase curve (a): phase_curve_angles, or those of orbital_phases; None without either
+    on a circular orbit of inclination i, at orbital phase phi from transit, cos(alpha) = -sin(i) cos(2 pi phi)
+    """
+
+    if params["orbital_phases"] is None:
+        return None if params["phase_curve_angles"] is None else np.atleast_1d(np.asarray(params["phase_curve_angles"], dtype=float))
+
+    phases = np.atleast_1d(np.asarray(params["orbital_phases"], dtype=float))
+    cos_alpha = -np.sin(np.radians(params["inclination"])) * np.cos(2 * np.pi * phases)
+
+    return np.degrees(np.arccos(np.clip(cos_alpha, -1.0, 1.0)))
 
 
 def list_sintered_parameters(params):
@@ -200,10 +217,15 @@ def check_parameters(params):
         raise ValueError(f"lam_min = {params['lam_min']} must be below lam_max = {params['lam_max']}")
     if params["melt_test"] not in ("column", "surface"):
         raise ValueError(f"melt_test must be 'column' or 'surface', not {params['melt_test']!r}")
-    if not params["return_eclipse"] and params["phase_curve_angles"] is None:
-        raise ValueError("return_eclipse = False leaves nothing to calculate without phase_curve_angles")
-    if params["phase_curve_angles"] is not None and np.size(params["phase_curve_angles"]) == 0:
-        raise ValueError("phase_curve_angles has no angles; None turns the phase curve off")
+    if params["phase_curve_angles"] is not None and params["orbital_phases"] is not None:
+        raise ValueError("set phase_curve_angles or orbital_phases, not both")
+    if not params["return_eclipse"] and params["phase_curve_angles"] is None and params["orbital_phases"] is None:
+        raise ValueError("return_eclipse = False leaves nothing to calculate without phase_curve_angles or orbital_phases")
+    for name in ("phase_curve_angles", "orbital_phases"):
+        if params[name] is not None and np.size(params[name]) == 0:
+            raise ValueError(f"{name} is empty; None turns it off")
+    if params["orbital_phases"] is not None and not np.all(np.isfinite(np.asarray(params["orbital_phases"], dtype=float))):
+        raise ValueError("orbital_phases must be finite")
 
     # sintering needs the optics of the rock, and happens below the solidus
     if params["sinter_test"] not in ("column", "surface"):
