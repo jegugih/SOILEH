@@ -13,7 +13,7 @@ The model combines:
 - partial sintering and melting of the surface near the sub-stellar point. 
  
 
-SOILEH is primarily a radiative transfer code. It models each surface facet as a subsurface column that the stellar light penetrates with corresponding incident angle and is then absorbed or scattered per layer. Nearby facets are then radiatively coupled through a shared pool that sums the fluxes that emerges from the top of the columns, which is then redistributed based on each facet's tilt and how much of its own sky is blocked. Once a steady-state temperature structure is found, SOILEH then computes the emergent flux for an observer at a given phase. 
+SOILEH is primarily a radiative transfer code. It models each disk point as a distribution of surface facets. Each facet has a semi-transparent subsurface column that the stellar light penetrates with corresponding incident angle and is then absorbed or scattered; each layer emits thermally and exchanges heat with neighboring layers via conduction. Facets at a disk point are then radiatively coupled through a shared pool, which collects the fluxes that leave each column but are intercepted by other facets. The pool is then redistributed based on each facet's tilt and how much of its own sky is blocked. SOILEH solves for a temperature structure in equilibrium and then computes the emergent flux for an observer at a given phase. 
 
 SOILEH exists to identify which effects matter in interpreting rocky exoplanets' thermal emission and reflection in secondary eclipse and phase curve observations with JWST. So not every modeled effect may be important (in fact, most aren't). In the future, the code will also be adapted to make predictions for HWO and ELT.
 
@@ -151,10 +151,10 @@ Start with a copy of [`soileh.PARAMS`](soileh_source/parameters.py), which conta
 | `Rstar`, `Rp`, `a` | Stellar radius in solar radii, planet radius in Earth radii, orbital distance in AU |
 | `k_cond`, `T_int` | Thermal conductivity in W m⁻¹ K⁻¹ and internal effective temperature in K |
 | `rms` | One-directional RMS slope in degrees. Zero gives a smooth sphere |
-| `rerad` | Allow radiative exchange between facets |
+| `rerad` | Allow radiative exchange between facets     |
 | `exact_angles` | Use the angular solution for isotropic scattering. The default uses two streams |
 | `lam_min`, `lam_max`, `n_lam` | Logarithmic wavelength grid, by default 1,600 bins from 0.2 to 200 µm |
-| `n_mu`, `n_theta`, `n_phi` | Resolution of the planetary disk, facet tilt and facet azimuth |
+| `n_mu`, `n_theta`, `n_phi` | Resolution of the planetary disk, facet tilt and facet azimuth. (7, 8, 8) is default |
 | `n_layers`, `z_max_mult` | Vertical resolution and depth. Set both to `None` for automatic selection |
 | `strict` | Raise an error on convergence warnings or temperatures outside the tabulated range |
 | `blackbody` | Set `True` to ignore most options and get a smooth, opaque, blackbody sphere       |
