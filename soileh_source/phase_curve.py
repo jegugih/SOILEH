@@ -27,7 +27,7 @@ from soileh_source.observer import (EXIT_PANEL_EDGES, N_EXIT_NODES, N_RING_NODES
 
 # results of calculate_phase_curve whose first axis is the phase angle
 BY_PHASE_ANGLE = ("phase_angle", "Fp", "Fp_thermal", "Fp_reflected", "flux_ratio", "flux_ratio_thermal", "flux_ratio_reflected",
-                  "glint", "ring_weights", "ring_thermal", "night_thermal")
+                  "glint", "ring_weights", "crescent_weights", "ring_thermal", "night_thermal")
 
 # weights of the rings toward a phase angle
 N_WEIGHT_NODES = 64             # least number of Gauss nodes on each part of a zone of the disk
@@ -208,14 +208,14 @@ def sum_thin_crescents(disk, alpha, F_thermal, F_reflected):
     N_RINGS_SEEN_MIN of the disk's rings: such a crescent gets N_CRESCENT_RINGS rings of its own, solved between the
     terminator and the observer's horizon, mu0 = sin(alpha); the thinner crescents that hold enough of those share them
     F_thermal, F_reflected: the day side's flux from the disk's rings, (a, l) each, changed in place
-    returns the mu0 and the points solved, for the convergence
+    returns the mu0 and the points solved, and their weights toward each phase angle (a, k), zero where the disk's rings serve
     """
 
     horizon = np.sin(alpha)
     lowest = disk.mu[disk.mu < disk.mu_edges[1]]
     thin = [index for index in np.argsort(-horizon) if alpha[index] > np.pi / 2 and horizon[index] > MIN_CRESCENT_WIDTH
             and np.count_nonzero(lowest < horizon[index]) < N_RINGS_SEEN_MIN]
-    crescent_mu, crescent_points = [], []
+    crescent_mu, crescent_points, crescent_weights = [], [], [np.zeros((alpha.size, 0))]
     node, node_weight = grids.make_gauss_nodes(N_CRESCENT_RINGS)
     while thin and disk.solve_terminator is not None:
 
@@ -231,8 +231,10 @@ def sum_thin_crescents(disk, alpha, F_thermal, F_reflected):
         thin = [index for index in thin if index not in served]
         crescent_mu.extend(mu)
         crescent_points.extend(points)
+        crescent_weights.append(np.zeros((alpha.size, mu.size)))
+        crescent_weights[-1][served] = weights
 
-    return np.array(crescent_mu), crescent_points
+    return np.array(crescent_mu), crescent_points, np.concatenate(crescent_weights, axis=1)
 
 
 # ---------------------------------------------------------------- the phase curve
@@ -241,8 +243,9 @@ def calculate_phase_curve(params, response, disk, system, F_star, phases, *, exi
     calculates the planet's flux toward the observer at each phase angle of phases, as a dict: phase_angle [deg] (a); Fp [W m^-2 um^-1] and flux_ratio = (Rp/R*)^2 Fp/F*, each also _thermal and _reflected, (a, l); glint,
     where the melt's mirror reflection is seen (a); night_side, whether internal heat lights the night side, and
     night_point, its one solved point (None if dark); crescent_mu, crescent_points: the rings solved for crescents too
-    thin for the disk's own (sum_thin_crescents); and for the contributions ring_weights (a, k), ring_thermal, the thermal
-    flux of each ring (a, k, l), and night_thermal, that of the night side (a, l)
+    thin for the disk's own (sum_thin_crescents); and for the contributions ring_weights and crescent_weights, of the disk's
+    rings and of those (a, k), ring_thermal, the thermal flux of each of the disk's rings (a, k, l), and night_thermal, that of
+    the night side (a, l)
     disk: the disk points to look at (disk.DiskSolution), solved with phases, which is prepare_phases of the same params
     system: the starlight and the internal heat (observables.PlanetSystem); F_star: flux at the stellar surface [W m^-2 um^-1]
     exit_response: response.calculate_exit_response(observer.make_exit_nodes()); theta_star: angular radius of the star [rad]
@@ -265,7 +268,8 @@ def calculate_phase_curve(params, response, disk, system, F_star, phases, *, exi
     ring_thermal = np.array([ring[0] for ring in rings])
     F_thermal = np.einsum("ak,kal->al", ring_weights, ring_thermal)
     F_reflected = np.einsum("ak,kal->al", ring_weights, np.array([ring[1] for ring in rings]))
-    crescent_mu, crescent_points = sum_thin_crescents(disk, alpha, F_thermal, F_reflected)
+    crescent_mu, crescent_points, crescent_weights = sum_thin_crescents(disk, alpha, F_thermal, F_reflected)
+    ring_weights = np.where(crescent_weights.any(axis=1)[:, None], 0.0, ring_weights)
 
     # the twilight under a stellar disk: rings past the terminator where part of the disk is up
     night_edge, night_mu0 = 0.0, 0.0
@@ -298,7 +302,7 @@ def calculate_phase_curve(params, response, disk, system, F_star, phases, *, exi
 
     return dict(phase_angle=np.degrees(alpha), Fp=F_planet, Fp_thermal=F_thermal, Fp_reflected=F_reflected, flux_ratio=flux_ratio,
                 flux_ratio_thermal=flux_ratio_thermal, flux_ratio_reflected=flux_ratio_reflected, glint=glint,
-                ring_weights=ring_weights, ring_thermal=ring_thermal.transpose(1, 0, 2), night_thermal=night_thermal,
+                ring_weights=ring_weights, crescent_weights=crescent_weights, ring_thermal=ring_thermal.transpose(1, 0, 2), night_thermal=night_thermal,
                 night_side=has_night_side, night_point=night_point, crescent_mu=crescent_mu, crescent_points=crescent_points)
 
 

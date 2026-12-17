@@ -67,7 +67,7 @@ def calculate_disk_contributions(disk, z_int, seen):
         heating_fraction    share of the absorbed starlight that the regolith's layers account for; the rest is melt's
         heating_depth, emission_depth       depths [m] above which DEPTH_FRACTIONS of each lie, (3) and (l, 3)
     disk: the solution (disk.DiskSolution); seen: the planet at the phase angle of the eclipse (phase_curve.pick_phase_angles),
-    whose Fp_thermal is F_thermal; a thin crescent, past 90 deg, has rings of its own, which are not counted
+    whose Fp_thermal is F_thermal
     disk points of melt have no layers, and those of sintered rock other layers than the regolith's: both count in
     emission_melt and emission_sintered, and their absorbed starlight outside heating
     """
@@ -86,6 +86,14 @@ def calculate_disk_contributions(disk, z_int, seen):
             emission_unlayered += ring_weight * ring_thermal
             absorbed = np.sum(point["stellar_heating"] @ point["area"]) if "stellar_heating" in point else point.get("absorbed_starlight", 0.0)
             melt_heating += 2 * weight * absorbed
+
+    # the rings that a thin crescent has in place of the disk's, next to the terminator; seen only, their heating is the disk's
+    for point, crescent_weight in zip(seen["crescent_points"], seen["crescent_weights"]):
+        if point.get("sintered", False):
+            emission_sintered += crescent_weight * point["ring_flux"][0][0]
+        else:
+            emission += crescent_weight * point["emission_by_layer"]
+            emission_pool += crescent_weight * point["emission_from_pool"]
 
     # the twilight zone under a stellar disk: loose regolith past the terminator
     for weight, point in zip(disk.twilight_weight, disk.twilight_points):

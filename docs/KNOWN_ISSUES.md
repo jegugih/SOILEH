@@ -46,6 +46,7 @@ Near full phase, `lit_sky_fractions = True` (the default) makes a rough planet s
 ## Physics that is not in the model
 
 - **Sideways conduction is off by default, and approximate.** With `roughness_length = None`, small facets keep temperatures that conduction would even out, above all in solid rock. With a length, each facet exchanges heat with the mean column of its disk point, set by that one distance between the crests of the roughness. Against ray-traced Gaussian terrain with RMS slopes of 20–40°, the share of the roughness signal that is left is within 0.02 (RMS). Natural terrain is rough at many scales, so `roughness_rms` and `roughness_length` have to be chosen together: the slope at that distance. Radiation carries no heat sideways inside the regolith.
+- **The star never hides the planet.** A phase curve is the flux of the whole visible disk at every phase, also where the planet is behind its star, and the eclipse spectrum is that flux at one phase angle. Cut the eclipse and the transit out of a light curve yourself, and for a precise comparison fit that light curve as the data were fitted.
 - **No heat moves between disk points**, by conduction, mantle convection or flowing melt.
 - **Constant conductivity.** `k_cond` does not depend on temperature or depth. Radiation inside the regolith is solved
   explicitly, so a radiative conduction (T³) term must not be added to `k_cond`.

@@ -41,7 +41,7 @@ curl -L -o optical_constants/iron.yml https://raw.githubusercontent.com/polyansk
 curl -L -o optical_constants/graphite.yml https://raw.githubusercontent.com/polyanskiy/refractiveindex.info-database/main/database/data/main/C/nk/Querry-DixonKS2.yml
 ```
 
-Save the following as `soileh_example.py` in the repository root. Run it with `python soileh_example.py`. It writes two text files in the current directory and prints the planet-to-star flux ratio near 15 µm.
+Save the following as `soileh_example.py` in the repository root. Run it with `python soileh_example.py`. It writes two text files in the current directory and prints the planet-to-star flux ratio near 2 µm.
 
 ```python
 import numpy as np
@@ -52,7 +52,7 @@ import soileh
 lam_um = np.geomspace(0.1, 250.0, 10000)
 lam_m = lam_um * 1e-6
 h, c, k = 6.62607015e-34, 299792458.0, 1.380649e-23
-T_star = 3500.0
+T_star = 3200.0
 flux = 2 * np.pi * h * c**2 / lam_m**5 / np.expm1(h * c / (lam_m * k * T_star))
 np.savetxt("example_star.txt", np.column_stack((lam_um, flux)))
 
@@ -68,19 +68,19 @@ params = dict(
     soileh.PARAMS,
     stellar_file="example_star.txt",
     optics_file="example_optics.txt",
-    Rstar=0.4, Rp=1.2, a=0.025,
+    Rstar=0.25, Rp=1.2, a=0.007,
     roughness_rms=20.0, k_cond=1e-3,
     n_lam=400, n_threads=1,
     n_layers=None, z_max_mult=None,
 )
 out = soileh.run_soileh(params, verbose=False)
-i = np.argmin(np.abs(out["lam"] - 15.0))
+i = np.argmin(np.abs(out["lam"] - 2.0))
 print(f'Wavelength: {out["lam"][i]:.2f} um')
 for key in ("depth", "depth_thermal", "depth_reflected"):
     print(f"{key}: {1e6 * out[key][i]:.3f} ppm")
 ```
 
-For these inputs, expect about **110.24 ppm at 15.13 µm**, including 0.07 ppm of reflected light. (Note: this is a single wavelength bin. To compare with broadband photometry, integrate the planetary and stellar spectra separately with the appropriate weighting for the instrument, then take their ratio.)
+For these inputs, expect about **48.3 ppm at 2.01 µm**, including 8.4 ppm of reflected light. (Note: this is a single wavelength bin. To compare with broadband photometry, integrate the planetary and stellar spectra separately with the appropriate weighting for the instrument, then take their ratio.)
 
 If the example runs slowly, try limiting the threads used by your numerical libraries. SOILEH’s `n_threads` distributes disk points independently of these libraries.
 
@@ -176,7 +176,7 @@ curve = soileh.run_soileh(params, verbose=False)["phase_curve"]
 FpFs_phase_curve_ppm = 1e6 * curve["flux_ratio"]  # shape (number of phases, number of wavelengths)
 ```
 
-FYI, `eureka` with `batman_ecl` alone returns the average flux over the *out-of-eclipse* baseline as `fp`(so a longer baseline will technically lower it), but `batman_ecl` with `sinusoid_pc` returns the extrapolated mid-eclipse as `fp`. Check what exactly your light curve model does. All of this really only matters for very close-in planets.
+FYI, `eureka` with `batman_ecl` alone returns the average flux over the *out-of-eclipse* baseline as `fp` (so a longer baseline will technically lower it), but `batman_ecl` with `sinusoid_pc` returns the extrapolated mid-eclipse as `fp`. Check what exactly your light curve model does. All of this really only matters for very close-in planets.
 
 ## Space weathering, sintering, and melting
 
