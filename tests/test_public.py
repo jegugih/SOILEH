@@ -1,7 +1,7 @@
 """
 Tests of SOILEH against analytic limits and conservation laws, on a synthetic star and synthetic optics.
 
-Usage, from the repository root:  python -m pytest tests/tests_public.py          (needs pytest; about a minute)
+Usage, from the repository root:  python -m pytest tests          (needs pytest; about a minute)
 """
 import os
 import re
