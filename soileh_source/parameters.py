@@ -23,10 +23,8 @@ PARAMS = dict(                # units and meaning beside each
     roughness_length=None,    # [m] distance between the crests of the roughness, over which facets conduct heat to each other;
                               # None = off: facets too large for that
     rerad=True,               # radiative exchange between facets
-    lit_sky_fractions="auto", # True: the lit and the shaded parts of a facet see their own shares of the sky; False: by tilt only;
-                              # "auto": True for the phase curve, False for the eclipse spectrum
-    soft_shadows="auto",      # True: light and shadows of the stellar disk (limb darkening ld_u); False: of a point at its center;
-                              # "auto": True for the phase curve, False for the eclipse spectrum
+    lit_sky_fractions=True,   # True: the lit and the shaded parts of a facet see their own shares of the sky; False: by tilt only
+    soft_shadows=True,        # True: light and shadows of the stellar disk (limb darkening ld_u); False: of a point at its center
 
     weathering_fraction=0.0,  # space weathering: volume of a dark agent, e.g. nanophase iron or graphite, per volume of grains
     weathering_file=None,     # optical constants of the agent: col 1 wavelength [um], col 2 n, col 3 k
@@ -54,7 +52,7 @@ PARAMS = dict(                # units and meaning beside each
     shoe_conserve=True,       # surge redistributes single scattering (energy conserved); False = additive
     cboe_B0=0.0,              # coherent-backscatter amplitude
     cboe_h=None,              # [rad]; None = lambda omega* / (4 pi delta*)
-    eclipse_phase_angle=None, # [deg] phase angle of the eclipse spectrum's reflected light; None = first contact
+    eclipse_phase_angle=None, # [deg] phase angle at which the eclipse spectrum sees the planet; None = first contact
     phase_curve_angles=None,  # [deg] phase curve: the planet's flux at each of these phase angles, observer geometry in full; None = off
     finite_star=True,         # average the surge over the stellar disk
     ld_u=0.0,                 # linear limb darkening in that average
@@ -90,7 +88,8 @@ BOUNDS = dict(Rstar=(0, False, None, False), Rp=(0, False, None, False), a=(0, F
               n_theta=(1, True, None, False), n_phi=(1, True, None, False), porosity=(0, True, 1, True),
               melt_n=(1, True, None, False), ld_u=(0, True, 1, True), weathering_fraction=(0, True, 1, False),
               grain_n=(1, False, None, False), sinter_k_cond=(0, True, None, False))
-OPTIONAL_BOUNDS = dict(z_max_mult=(0, False, None, False), n_layers=(1, True, None, False), n_threads=(1, True, None, False),
+OPTIONAL_BOUNDS = dict(eclipse_phase_angle=(0, True, 180, True),
+                       z_max_mult=(0, False, None, False), n_layers=(1, True, None, False), n_threads=(1, True, None, False),
                        melt_T=(0, False, None, False), grain_size=(0, False, None, False), sinter_T=(0, False, None, False),
                        sinter_roughness_rms=(0, True, 90, False), roughness_length=(0, False, None, False),
                        sinter_roughness_length=(0, False, None, False))
@@ -109,23 +108,17 @@ class Lighting(NamedTuple):
 
 
 def pick_light_options(params):
-    """
-    returns the Lighting of the eclipse spectrum and of the phase curve: "auto" turns each option on for the phase curve
-    only, where it brings the curve closer to ray-traced terrain and adds the twilight zone, and leaves the eclipse
-    spectrum, seen at zero phase, with the choices that match ray tracing best there
-    """
+    """ returns the Lighting of a run, which the eclipse spectrum and the phase curve share """
 
     for name in ("lit_sky_fractions", "soft_shadows"):
-        if not any(params[name] is choice for choice in (True, False)) and params[name] != "auto":
-            raise ValueError(f"{name} must be True, False or 'auto', not {params[name]!r}")
+        if not any(params[name] is choice for choice in (True, False)):
+            raise ValueError(f"{name} must be True or False, not {params[name]!r}")
 
     # a smooth surface has no facets to tell apart; the sintered rock may be rough where the regolith is not
     rough = params["roughness_rms"] > 0 or (params["sinter_T"] is not None
                                              and list_sintered_parameters(params)["roughness_rms"] > 0)
-    eclipse = tuple(params[name] is True for name in ("lit_sky_fractions", "soft_shadows"))
-    phase = tuple(params[name] is not False for name in ("lit_sky_fractions", "soft_shadows"))
 
-    return Lighting(eclipse[0] and rough, eclipse[1]), Lighting(phase[0] and rough, phase[1])
+    return Lighting(params["lit_sky_fractions"] and rough, params["soft_shadows"])
 
 
 def list_sintered_parameters(params):

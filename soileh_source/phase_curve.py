@@ -24,6 +24,10 @@ from soileh_source.observer import (EXIT_PANEL_EDGES, N_EXIT_NODES, N_RING_NODES
                                     sum_seen_pool, tabulate_emission, tabulate_single_scattering)
 
 
+# results of calculate_phase_curve whose first axis is the phase angle
+BY_PHASE_ANGLE = ("phase_angle", "Fp", "Fp_thermal", "Fp_reflected", "flux_ratio", "flux_ratio_thermal", "flux_ratio_reflected",
+                  "glint", "ring_weights", "ring_thermal", "night_thermal")
+
 # weights of the rings toward a phase angle
 N_WEIGHT_NODES = 64             # least number of Gauss nodes on each part of a zone of the disk
 N_LOCAL_RINGS = 7               # rings that carry the intensity from node to node where the observer sees a zone in part
@@ -38,7 +42,7 @@ MIN_CRESCENT_WIDTH = 1e-6       # in mu0; a thinner crescent, as at a phase angl
 @dataclass
 class PhaseGeometry:
     """
-    the phase angles of a phase curve (prepare_phases)
+    the phase angles that the planet is seen at (prepare_phases)
         alpha       the phase angles [rad], (a)
         averages    the single and the multiple scattering of the phase function and the surges at each, (a, l) each;
                     None if the scattering is isotropic
@@ -48,19 +52,20 @@ class PhaseGeometry:
     averages: Optional[tuple]
 
 
-def prepare_phases(params, lam, backscatter, theta_star):
+def prepare_phases(params, lam, backscatter, alpha_eclipse, theta_star):
     """
-    returns the PhaseGeometry of params["phase_curve_angles"], None without them; the disk points take it when they are
-    solved (disk_point.solve_disk_point), and keep what each ring sends to every alpha
+    returns the PhaseGeometry of a run: alpha_eclipse [rad], that of the eclipse spectrum, first (without return_eclipse,
+    left out), then params["phase_curve_angles"]; the disk points take it when they are solved
+    (disk_point.solve_disk_point), and keep what each ring sends to every alpha
     backscatter: the corrections to the reflected light of the surface that the points are of (scattering.build_backscatter)
     """
 
-    if params["phase_curve_angles"] is None:
-        return None
-
-    alpha = np.radians(np.atleast_1d(np.asarray(params["phase_curve_angles"], dtype=float)))
+    curve_angles = [] if params["phase_curve_angles"] is None else params["phase_curve_angles"]
+    alpha = np.radians(np.atleast_1d(np.asarray(curve_angles, dtype=float)))
     if not np.all((alpha >= 0) & (alpha <= np.pi)):
         raise ValueError(f"phase_curve_angles must lie within 0-180 deg, not {params['phase_curve_angles']}")
+    if params["return_eclipse"]:
+        alpha = np.r_[alpha_eclipse, alpha]
 
     phase_averages = None
     if backscatter is not None:
@@ -232,11 +237,11 @@ def sum_thin_crescents(disk, alpha, F_thermal, F_reflected):
 # ---------------------------------------------------------------- the phase curve
 def calculate_phase_curve(params, response, disk, system, F_star, phases, *, exit_response, theta_star):
     """
-    calculates the planet's flux toward the observer at each of params["phase_curve_angles"], as a dict: phase_angle
-    [deg] (a); Fp [W m^-2 um^-1] and flux_ratio = (Rp/R*)^2 Fp/F*, each also _thermal and _reflected, (a, l); glint,
+    calculates the planet's flux toward the observer at each phase angle of phases, as a dict: phase_angle [deg] (a); Fp [W m^-2 um^-1] and flux_ratio = (Rp/R*)^2 Fp/F*, each also _thermal and _reflected, (a, l); glint,
     where the melt's mirror reflection is seen (a); night_side, whether internal heat lights the night side, and
     night_point, its one solved point (None if dark); crescent_mu, crescent_points: the rings solved for crescents too
-    thin for the disk's own (sum_thin_crescents)
+    thin for the disk's own (sum_thin_crescents); and for the contributions ring_weights (a, k), ring_thermal, the thermal
+    flux of each ring (a, k, l), and night_thermal, that of the night side (a, l)
     disk: the disk points to look at (disk.DiskSolution), solved with phases, which is prepare_phases of the same params
     system: the starlight and the internal heat (observables.PlanetSystem); F_star: flux at the stellar surface [W m^-2 um^-1]
     exit_response: response.calculate_exit_response(observer.make_exit_nodes()); theta_star: angular radius of the star [rad]
@@ -256,7 +261,8 @@ def calculate_phase_curve(params, response, disk, system, F_star, phases, *, exi
 
     rings = [pick_ring(index) for index in range(mu.size)]
     ring_weights = calculate_ring_weights(mu, mu_weight, disk.mu_edges, alpha)
-    F_thermal = np.einsum("ak,kal->al", ring_weights, np.array([ring[0] for ring in rings]))
+    ring_thermal = np.array([ring[0] for ring in rings])
+    F_thermal = np.einsum("ak,kal->al", ring_weights, ring_thermal)
     F_reflected = np.einsum("ak,kal->al", ring_weights, np.array([ring[1] for ring in rings]))
     crescent_mu, crescent_points = sum_thin_crescents(disk, alpha, F_thermal, F_reflected)
 
@@ -271,9 +277,11 @@ def calculate_phase_curve(params, response, disk, system, F_star, phases, *, exi
     # the night side, if heated from below; without internal heat it is dark
     has_night_side = bool(system.F_int > 0)
     night_point = disk.solve_regolith(night_mu0) if has_night_side else None
+    night_thermal = np.zeros(F_thermal.shape)
     if has_night_side:
-        F_thermal = F_thermal + calculate_night_flux(response, exit_response, facet_grid, night_point, alpha,
-                                                     n_mu=params["n_mu"], night_edge=night_edge)
+        night_thermal = calculate_night_flux(response, exit_response, facet_grid, night_point, alpha, n_mu=params["n_mu"],
+                                             night_edge=night_edge)
+        F_thermal = F_thermal + night_thermal
 
     # the melt's glint: a mirror sphere reflects R(alpha/2) / 4 of S, if melt covers the point halfway between star and observer
     glint = np.zeros(alpha.size, dtype=bool)
@@ -289,4 +297,11 @@ def calculate_phase_curve(params, response, disk, system, F_star, phases, *, exi
 
     return dict(phase_angle=np.degrees(alpha), Fp=F_planet, Fp_thermal=F_thermal, Fp_reflected=F_reflected, flux_ratio=flux_ratio,
                 flux_ratio_thermal=flux_ratio_thermal, flux_ratio_reflected=flux_ratio_reflected, glint=glint,
+                ring_weights=ring_weights, ring_thermal=ring_thermal.transpose(1, 0, 2), night_thermal=night_thermal,
                 night_side=has_night_side, night_point=night_point, crescent_mu=crescent_mu, crescent_points=crescent_points)
+
+
+def pick_phase_angles(seen, which):
+    """ returns the results of calculate_phase_curve at some of its phase angles; which: an index or a slice """
+
+    return {name: value[which] if name in BY_PHASE_ANGLE else value for name, value in seen.items()}

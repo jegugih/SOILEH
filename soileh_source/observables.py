@@ -47,31 +47,6 @@ def calculate_system(params, F_star, dlam):
     return PlanetSystem(S=S, S_bol=S_bol, T_max=T_max, F_int=F_int, radius_ratio_squared=(R_planet / R_star)**2)
 
 
-def calculate_planet_flux(mu, mu_weight, disk_points, melt, alpha, S):
-    """
-    returns the thermal and the reflected flux toward the observer per unit disk area [W m^-2 um^-1], and the part of the
-    geometric albedo that comes from the melt's specular reflection
-    alpha: observer phase angle [rad]; S: starlight at the planet [W m^-2 um^-1]
-    """
-
-    I_thermal = np.array([point["I_thermal"] for point in disk_points])
-    I_reflected = np.array([point["I_reflected"] for point in disk_points])
-    F_thermal = 2 * np.pi * (mu_weight * mu) @ I_thermal
-    F_reflected = 2 * np.pi * (mu_weight * mu) @ I_reflected
-    if melt is None or not melt["replaced"].any():
-        return F_thermal, F_reflected, 0.0
-
-    # a mirror sphere reflects R(alpha/2) / 4 of S, from the point halfway between star and observer, if melt covers that point
-    melt["glint"] = bool(np.cos(alpha / 2) >= melt["mu_edge"])
-    if melt["glint"]:
-        F_reflected = F_reflected + float(sinter_melt.calculate_fresnel_reflectance(np.cos(alpha / 2), melt["n"])) / 4 * S
-
-    # at zero phase that is the substellar point, which is always melt
-    A_g_glint = float(sinter_melt.calculate_fresnel_reflectance(1.0, melt["n"])) / 4
-
-    return F_thermal, F_reflected, A_g_glint
-
-
 def calculate_eclipse_depth(F_planet, F_star, radius_ratio_squared):
     """ returns (R_planet / R_star)^2 F_planet / F_star, nan where the star has no flux """
 
@@ -117,14 +92,19 @@ def calculate_effective_f(F_thermal_bol, A_B, starlight_caught, system):
     return (F_thermal_bol - system.F_int) / absorbed if absorbed > 0 else F_thermal_bol * np.nan
 
 
-def calculate_albedos(disk, F_reflected, A_g_glint, system, dlam):
+def calculate_albedos(disk, F_reflected, system, dlam):
     """
-    returns the albedos as a dict, the first three per wavelength: A_g geometric (zero phase, with the melt's glint
-    A_g_glint), A_s spherical, A_obs = F_reflected / S at the observer's phase angle, and A_B Bond
+    returns the albedos as a dict, the first three per wavelength: A_g geometric (zero phase, with the melt's glint),
+    A_s spherical, A_obs = F_reflected / S at the observer's phase angle, and A_B Bond
     """
 
     S = np.where(system.S > 0, system.S, np.nan)
-    I_zero_phase = np.array([point["I_reflected_zero_phase"] for point in disk.points])
+    I_zero_phase = np.array([point["I_reflected"] for point in disk.points])
+
+    # at zero phase the melt's mirror sphere reflects R(1) / 4 of S, from the substellar point, which melts first
+    A_g_glint = 0.0
+    if disk.melt is not None and disk.melt["replaced"].any():
+        A_g_glint = float(sinter_melt.calculate_fresnel_reflectance(1.0, disk.melt["n"])) / 4
 
     return dict(A_g=2 * np.pi * (disk.mu_weight * disk.mu) @ I_zero_phase / S + A_g_glint,
                 **calculate_sky_albedos(disk, system, dlam), A_obs=F_reflected / S)
@@ -146,34 +126,31 @@ def summarize_disk(disk, system, dlam):
     return summary
 
 
-def summarize_eclipse(params, response, disk, system, F_star, alpha):
+def summarize_eclipse(params, response, disk, system, seen):
     """
     returns the eclipse spectrum of a disk solution and its diagnostics, as a dict: depth = (Rp/R*)^2 Fp/F*, the planet's
     flux Fp [W m^-2 um^-1] and the brightness temperature Tb [K], each also for thermal light alone (_thermal; depth
     and Fp for reflected light too); beaming, the bolometric flux over a zero-albedo bare-rock dayside's; what
     summarize_disk returns; the albedos with f_eff (calculate_effective_f); and, if asked for, the contributions
-    F_star: flux at the stellar surface [W m^-2 um^-1]; alpha: phase angle of the reflected light [rad]
+    seen: the planet at the phase angle of the eclipse (phase_curve.calculate_phase_curve, pick_phase_angles)
     """
 
     lam, dlam = response.lam, response.dlam
-
-    # sum over the disk
-    F_thermal, F_reflected, A_g_glint = calculate_planet_flux(disk.mu, disk.mu_weight, disk.points, disk.melt, alpha, system.S)
-    F_planet = F_thermal + F_reflected
-    depth, depth_thermal, depth_reflected = [calculate_eclipse_depth(F, F_star, system.radius_ratio_squared)
-                                             for F in (F_planet, F_thermal, F_reflected)]
+    F_planet, F_thermal, F_reflected = seen["Fp"], seen["Fp_thermal"], seen["Fp_reflected"]
+    if disk.melt is not None:
+        disk.melt["glint"] = bool(seen["glint"])
 
     summary = summarize_disk(disk, system, dlam)
-    summary.update(depth=depth, depth_thermal=depth_thermal, depth_reflected=depth_reflected, Fp=F_planet, Fp_thermal=F_thermal,
-                   Fp_reflected=F_reflected, Tb=planck.calculate_brightness_temperature(lam, F_planet / np.pi),
+    summary.update(depth=seen["flux_ratio"], depth_thermal=seen["flux_ratio_thermal"], depth_reflected=seen["flux_ratio_reflected"],
+                   Fp=F_planet, Fp_thermal=F_thermal, Fp_reflected=F_reflected,
+                   Tb=planck.calculate_brightness_temperature(lam, F_planet / np.pi),
                    Tb_thermal=planck.calculate_brightness_temperature(lam, F_thermal / np.pi),
                    beaming_thermal=np.sum(F_thermal * dlam) / (2.0 / 3.0 * system.S_bol + system.F_int),
-                   beaming=np.sum(F_planet * dlam) / (2.0 / 3.0 * system.S_bol + system.F_int), contributions=None)
+                   beaming=np.sum(F_planet * dlam) / (2.0 / 3.0 * system.S_bol + system.F_int),
+                   **{name: seen[name] for name in ("night_side", "night_point", "crescent_mu", "crescent_points")}, contributions=None)
     if params["return_contributions"]:
-        summary["contributions"] = contribution.calculate_disk_contributions(
-            disk.mu, disk.mu_weight, disk.points, response.z_int, F_thermal, twilight_weight=disk.twilight_weight,
-            twilight_points=disk.twilight_points)
-    summary.update(calculate_albedos(disk, F_reflected, A_g_glint, system, dlam))
+        summary["contributions"] = contribution.calculate_disk_contributions(disk, response.z_int, seen)
+    summary.update(calculate_albedos(disk, F_reflected, system, dlam))
     summary["f_eff"] = float(calculate_effective_f(np.sum(F_thermal * dlam), summary["A_B"], summary["starlight_caught"], system))
 
     return summary

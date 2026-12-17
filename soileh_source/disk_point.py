@@ -32,8 +32,8 @@ class BeamSolution:
         heating         flux that each layer of the lit columns absorbs from the beam [W m^-2], (i, n_lit)
         U_top           starlight scattered out of their tops [W m^-2 um^-1], (l, n_lit)
         bottom_leak     flux lost through their bottoms [W m^-2], (n_lit)
-        emergent        the beam's light back along each column's incidence (column.calculate_emergent_beam), which the
-                        eclipse's observer sees of a point star; None if nobody looks that way
+        emergent        the beam's light back along each column's incidence (column.calculate_emergent_beam), which an
+                        observer in line with a point star sees; None if nobody looks that way
         observed_flux   the beam's multiple and single scattering toward each view through the exit nodes, by the name
                         of the view (observer.sum_seen_beam)
     """
@@ -75,7 +75,7 @@ def calculate_point_beam(response, columns, S, *, backscatter=None, exit_respons
     returns what the starlight does at a disk point whatever its temperatures, as a BeamSolution; worked out once, it
     serves the temperature solve and every observer of the point
     columns: its facets.FacetColumns; views: who looks through the exit nodes of exit_response (observer.build_point_views)
-    seen_along_incidence: the eclipse's observer looks back along each lit column's incidence, as under a point star
+    seen_along_incidence: somebody looks back along each lit column's incidence, in line with a point star
     """
 
     cos_incidence, beam_weights = facets.pick_beams(columns)
@@ -227,11 +227,11 @@ def calculate_energy_balance(response, columns, U_top, *, mu0, S, F_int, bottom_
     return energy_out / energy_in, np.sum(columns.area[columns.lit] * bottom_leak) / energy_in
 
 
-# ---------------------------------------------------------------- what the eclipse's observer sees
-def observe_along_incidence(response, columns, S, B, E_thermal, E_stellar, *, emergent_beam, backscatters):
+# ---------------------------------------------------------------- what is seen in line with the star, at zero phase
+def observe_along_incidence(response, columns, S, B, E_thermal, E_stellar, *, emergent_beam, backscatter):
     """
-    returns what the eclipse's observer sees of a disk point under a point star, the lit columns each along its own
-    incidence: the thermal intensity (l), and the reflected intensity (l) for each backscatter setup of backscatters
+    returns what an observer in line with a point star sees of a disk point, the lit columns each along its own
+    incidence: the thermal and the reflected intensity (l)
     B: Planck function of the layers (l, j, n); E_thermal, E_stellar: the pool's light on each column (l, n)
     emergent_beam: BeamSolution.emergent
     """
@@ -239,26 +239,22 @@ def observe_along_incidence(response, columns, S, B, E_thermal, E_stellar, *, em
     lit = columns.lit
     cos_incidence, visible_weight = columns.cos_incidence[lit], columns.visible_weight[lit]
     I_thermal, I_pool = response.calculate_emergent_thermal(cos_incidence, B[:, :, lit], E_thermal[:, lit], E_stellar[:, lit])
-    I_reflected = [response.calculate_emergent_starlight(cos_incidence, S, emergent_beam, I_pool, backscatter) @ visible_weight
-                   for backscatter in backscatters]
+    I_reflected = response.calculate_emergent_starlight(cos_incidence, S, emergent_beam, I_pool, backscatter)
 
-    return I_thermal @ visible_weight, I_reflected
+    return I_thermal @ visible_weight, I_reflected @ visible_weight
 
 
-def observe_through_exit_nodes(exit_response, point, view_weights, emission, *, observed_beam, backscatters):
+def observe_through_exit_nodes(exit_response, point, view_weights, emission, *, observed_beam, backscatter):
     """
-    returns what the eclipse's observer sees of a disk point under a stellar disk, every column through the exit nodes and
-    so penumbra too: the thermal intensity (l), and the reflected intensity (l) for each backscatter setup of backscatters
+    returns what an observer in line with the center of a stellar disk sees of a disk point, every column through the exit
+    nodes and so penumbra too: the thermal and the reflected intensity (l)
     view_weights: of that one observer (1, n, e); emission, observed_beam: as observer.calculate_seen_flux
     """
 
-    n_lam = emission.shape[0]
-    fluxes = [observer.calculate_seen_flux(exit_response, point, view_weights, emission, observed_beam=observed_beam,
-                                           phase_averages=observer.pick_phase_averages(backscatter, n_lam))
-              for backscatter in backscatters]
-    I_thermal = fluxes[0][0][0]
+    F_thermal, F_reflected = observer.calculate_seen_flux(exit_response, point, view_weights, emission, observed_beam=observed_beam,
+                                                          phase_averages=observer.pick_phase_averages(backscatter, emission.shape[0]))
 
-    return I_thermal, [F_reflected[0] for _, F_reflected in fluxes]
+    return F_thermal[0], F_reflected[0]
 
 
 # ---------------------------------------------------------------- one disk point
@@ -270,14 +266,15 @@ def solve_disk_point(response, facet_grid, mu0, S, *, F_int=0.0, rerad=True, lat
     true area of all facets per unit horizontal area, with the shade that has no columns
     S: starlight at the planet [W m^-2 um^-1]; F_int: internal heat flux [W m^-2]; rerad: the facets exchange light
     lateral_conductance: of each layer to the mean column, lateral.calculate_lateral_conductance (i); None: no heat moves sideways
-    backscatter, backscatter_zero_phase: corrections to the reflected light for the observer and for zero phase
+    backscatter, backscatter_zero_phase: corrections to the reflected light for the observers of phases and for zero phase
     (scattering.build_backscatter_for_run); they change only what is seen
     exit_response: response.calculate_exit_response(observer.make_exit_nodes()), needed under a stellar disk and for phases
     phases: a phase_curve.PhaseGeometry; adds ring_flux, the thermal and the reflected flux of the ring at mu0 toward
     each phase angle, (a, l) each
-    return_intensity: adds I_thermal and I_reflected (l), what the observer of the eclipse sees
-    return_albedos: adds F_reflected_to_sky (l) and, with the intensity, I_reflected_zero_phase (l)
-    return_contributions: adds where starlight is absorbed and which layers emit the thermal light seen (contribution.py)
+    return_intensity: adds I_thermal and I_reflected (l), what an observer in line with the star sees, at zero phase
+    return_albedos: adds F_reflected_to_sky (l)
+    return_contributions: adds where starlight is absorbed and which layers emit the thermal light seen at the first phase
+    angle of phases (contribution.py)
     """
 
     n_lam = response.lam.size
@@ -285,9 +282,9 @@ def solve_disk_point(response, facet_grid, mu0, S, *, F_int=0.0, rerad=True, lat
     # the facets as columns; the shadowed area keeps its own if anything heats them: other facets, or the interior
     columns = facet_grid.build_columns(mu0, rerad=rerad, keep_shaded=rerad or F_int > 0 or lateral_conductance is not None)
 
-    # who looks through the exit nodes: the eclipse's observer under a stellar disk, and those of a phase curve
+    # who looks through the exit nodes: those at the phase angles, and under a stellar disk the one in line with the star
     views = observer.build_point_views(facet_grid, columns, mu0, alpha=None if phases is None else phases.alpha,
-                                       looks_from_star=columns.has_beams and (return_intensity or return_contributions))
+                                       looks_from_star=columns.has_beams and return_intensity)
 
     # what the starlight does here, once for the temperatures and for every observer
     beam = calculate_point_beam(response, columns, S, backscatter=backscatter, exit_response=exit_response, views=views,
@@ -318,28 +315,24 @@ def solve_disk_point(response, facet_grid, mu0, S, *, F_int=0.0, rerad=True, lat
     # the thermal light of the columns along the exit nodes, for every view through them
     emission = observer.tabulate_emission(exit_response, B) if views else None
 
-    # what the observer of the eclipse sees; at zero phase, for the albedos, only the phase function and the surges differ
+    # what an observer in line with the star sees, for the geometric albedo
     if return_intensity:
-        has_zero_phase = return_albedos and backscatter_zero_phase is not None
-        backscatters = [backscatter, backscatter_zero_phase] if has_zero_phase else [backscatter]
         if not columns.has_beams:
             I_thermal, I_reflected = observe_along_incidence(response, columns, S, B, E_thermal, E_stellar,
-                                                             emergent_beam=beam.emergent, backscatters=backscatters)
-        elif "eclipse" in views:
-            I_thermal, I_reflected = observe_through_exit_nodes(exit_response, point, views["eclipse"], emission,
-                                                                observed_beam=beam.observed_flux["eclipse"],
-                                                                backscatters=backscatters)
+                                                             emergent_beam=beam.emergent, backscatter=backscatter_zero_phase)
+        elif "star" in views:
+            I_thermal, I_reflected = observe_through_exit_nodes(exit_response, point, views["star"], emission,
+                                                                observed_beam=beam.observed_flux["star"],
+                                                                backscatter=backscatter_zero_phase)
         else:
-            I_thermal, I_reflected = np.zeros(n_lam), [np.zeros(n_lam)]
-        point["I_thermal"], point["I_reflected"] = I_thermal, I_reflected[0]
-        if return_albedos:
-            point["I_reflected_zero_phase"] = I_reflected[-1]
+            I_thermal, I_reflected = np.zeros(n_lam), np.zeros(n_lam)
+        point["I_thermal"], point["I_reflected"] = I_thermal, I_reflected
 
     # the starlight reflected to the sky, for the albedos
     if return_albedos:
         point["F_reflected_to_sky"] = (U_beam + response.R_diffuse[:, None] * E_stellar) @ (columns.area * columns.sky_fraction)
 
-    # what the observers of a phase curve see of the ring at mu0
+    # what the observers at the phase angles see of the ring at mu0
     if phases is not None:
         point["ring_flux"] = observer.calculate_seen_flux(exit_response, point, views["ring"], emission,
                                                           observed_beam=beam.observed_flux["ring"],
@@ -349,6 +342,6 @@ def solve_disk_point(response, facet_grid, mu0, S, *, F_int=0.0, rerad=True, lat
     if return_contributions:
         point.update(contribution.calculate_point_contributions(
             response, columns, B, E_thermal, beam.heating, pool.U_stellar, exit_response=exit_response,
-            view_weights=views["eclipse"][0] if "eclipse" in views else None))
+            view_weights=views["ring"][0]))
 
     return point

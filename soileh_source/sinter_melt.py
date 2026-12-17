@@ -84,7 +84,7 @@ def calculate_melt_temperature(lam, dlam, mu0, S, F_int, n):
 def solve_melt_point(response, mu0, S, F_int, n):
     """
     solves one disk point covered by melt, and returns the same dict as disk_point.solve_disk_point
-    the specular reflection adds nothing to its diffuse intensity; observables.calculate_planet_flux adds the glint
+    the specular reflection adds nothing to its diffuse intensity; phase_curve.calculate_phase_curve adds the glint
     """
 
     lam, dlam = response.lam, response.dlam
@@ -105,7 +105,6 @@ def solve_melt_point(response, mu0, S, F_int, n):
                  n_pool_iterations=0, pool_change=0.0, newton_residual=0.0, absorbed_starlight=(1.0 - reflectance) * starlight,
                  area_ratio=1.0)
     point["F_reflected_to_sky"] = reflectance * mu0 * S
-    point["I_reflected_zero_phase"] = np.zeros(lam.size)
 
     return point
 

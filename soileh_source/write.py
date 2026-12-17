@@ -65,7 +65,7 @@ def make_backscatter_header(params, out):
     return (f"; phase_b = {backscatter['b']:g}, phase_c = {backscatter['c']:.5f}, {amplitude}, {width}, "
             f"shoe_conserve = {backscatter['surge_gain_table'] is not None}, "
             f"cboe_B0 = {backscatter['B_C0']:g}, cboe_h = {cboe_h}, "
-            f"eclipse_phase_angle = {np.degrees(out['alpha']):.4f} deg, star radius = {np.degrees(out['theta_star']):.4f} deg, "
+            f"star radius = {np.degrees(out['theta_star']):.4f} deg, "
             f"finite_star = {params['finite_star']}, ld_u = {params['ld_u']:g}; "
             f"<p (1 + B_S0 B_S)> = {np.min(single_scattering):.5f}-{np.max(single_scattering):.5f}")
 
@@ -90,7 +90,7 @@ def make_header(params, out, solution):
               f"roughness_length = {params['roughness_length']} m, rerad = {params['rerad']}, "
               f"n_mu = {params['n_mu']}, n_theta = {params['n_theta']}, n_phi = {params['n_phi']}; ")
     if "beaming" in solution:
-        header += f"beaming = {solution['beaming']:.5f}, "
+        header += f"eclipse_phase_angle = {np.degrees(out['alpha']):.4f} deg, beaming = {solution['beaming']:.5f}, "
     header += (f"area ratio = {solution['facet_grid'].area_ratio:.5f}; lit_sky_fractions = {solution['lit_sky_fractions']}, "
                f"soft_shadows = {solution['soft_shadows']}; {out['response'].n_layers} layers to "
                f"{out['response'].z_int[-1] * 1e6:.4g} um")
@@ -245,6 +245,7 @@ def write_contributions(prefix, out):
                         fractions=contributions["fractions"], heating=contributions["heating"], emission=contributions["emission"],
                         emission_other=contributions["emission_other"], emission_pool=contributions["emission_pool"],
                         emission_sintered=contributions["emission_sintered"], emission_melt=contributions["emission_melt"],
+                        emission_night=contributions["emission_night"],
                         emission_closure=contributions["emission_closure"],
                         emission_fraction=contributions["emission_fraction"], heating_fraction=contributions["heating_fraction"],
                         heating_depth_um=contributions["heating_depth"] * 1e6,
@@ -368,20 +369,17 @@ def make_metadata(params, out):
     if params["weathering_file"] is not None:
         metadata["inputs"]["weathering"] = dict(file=params["weathering_file"], sha256=hash_file(params["weathering_file"]))
 
-    # the eclipse spectrum: each lit facet seen along its own incidence, or from the center of a stellar disk
+    # the eclipse spectrum: the planet seen from one phase angle, its thermal and its reflected light alike
     if out["eclipse"] is not None:
-        view = "from the center of the stellar disk" if out["eclipse"]["soft_shadows"] else "each lit facet along its incidence (zero phase)"
         metadata["eclipse"] = dict(describe_solution(out["eclipse"]), beaming=out["eclipse"]["beaming"],
-                                   observer=dict(thermal=view, reflected_phase_angle_deg=np.degrees(out["alpha"])))
+                                   phase_angle_deg=np.degrees(out["alpha"]))
 
     # the phase curve: observers at the phase angles, geometry in full
     if out["phase_curve"] is not None:
         curve = out["phase_curve"]
         metadata["phase_curve"] = dict(describe_solution(curve), phase_angles_deg=curve["phase_angle"],
                                        night_side="heated by T_int" if curve["night_side"] else "dark",
-                                       glint_at_deg=curve["phase_angle"][curve["glint"]],
-                                       same_disk_as_eclipse=bool(out["eclipse"] is not None
-                                                                 and curve["disk_points"] is out["eclipse"]["disk_points"]))
+                                       glint_at_deg=curve["phase_angle"][curve["glint"]])
 
     return metadata
 

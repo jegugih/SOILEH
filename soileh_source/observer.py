@@ -112,14 +112,14 @@ def make_ring_nodes(mu0, alpha):
 def build_point_views(facet_grid, columns, mu0, *, looks_from_star, alpha=None):
     """
     returns the view weights (a, n, e) of the observers of one disk point through the exit nodes, as a dict:
-        "eclipse"   the observer in line with the star's center, who under a stellar disk sees penumbra too, if looks_from_star
-        "ring"      the observers of a phase curve at phase angles alpha [rad], who see the whole ring at mu0, if alpha is given
+        "star"      the observer in line with the star's center, who under a stellar disk sees penumbra too, if looks_from_star
+        "ring"      the observers at phase angles alpha [rad], who see the whole ring at mu0, if alpha is given
     columns: the facets.FacetColumns of the point
     """
 
     views = {}
     if looks_from_star and mu0 > 0:
-        views["eclipse"] = build_view_weights(facet_grid, columns, np.array([[mu0]]), np.zeros((1, 1)), np.array([[1.0 / mu0]]))
+        views["star"] = build_view_weights(facet_grid, columns, np.array([[mu0]]), np.zeros((1, 1)), np.array([[1.0 / mu0]]))
     if alpha is not None:
         views["ring"] = build_view_weights(facet_grid, columns, *make_ring_nodes(mu0, alpha))
 

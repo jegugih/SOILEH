@@ -214,7 +214,7 @@ def calculate_contact_angle(params):
 
 def calculate_eclipse_geometry(params):
     """
-    returns alpha, the phase angle [rad] of the eclipse spectrum's reflected light, by default at first contact
+    returns alpha, the phase angle [rad] at which the eclipse spectrum sees the planet, by default that of first contact
     (calculate_contact_angle), else eclipse_phase_angle; and theta_star, the angular radius of the star [rad]
     """
 

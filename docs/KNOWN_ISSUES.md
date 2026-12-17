@@ -19,6 +19,8 @@ computed afterwards, and in the cases below it does not add up to that balance. 
 
 The shadow-hiding surge is normalized (`shoe_conserve = True`, the default) and conserves energy.
 
+Near full phase, `lit_sky_fractions = True` (the default) makes a rough planet slightly too faint: 0.4–0.6% at an RMS slope of 30° and 0.9–1.9% at 50°, at zero phase against ray-traced terrain of black facets. With `False` that flux is within 0.2%, but the phase curve falls too slowly and the light sent to all directions is up to 14% too much.
+
 ## Sintering and melt
 
 - **Tested on the mean of the facets.** A disk point sinters or melts only when the *mean* temperature profile averaged over facets exceeds the threshold. Facets hotter than the mean can exceed it at disk points that stay un-sintered/un-molten.

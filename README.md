@@ -154,6 +154,8 @@ Start with a copy of [`soileh.PARAMS`](soileh_source/parameters.py), which conta
 | `roughness_rms` | One-directional RMS slope in degrees. Zero gives a smooth sphere |
 | `roughness_length` | A horizontal size scale of facets in m, used to scale the lateral conduction; doesn't affect the beaming directly. Default `None` turns it off    |
 | `exact_angles` | Use the angular solution for isotropic scattering. The default uses two streams |
+| `phase_curve_angles`               | Angles at which phase curve is calculated. `None` turns off phase curve                                                                                |
+| `eclipse_phase_angle`                                   | The phase angle at which the eclipse is calculated. Default first contact (see below)                                                                                                                                                         |
 | `lam_min`, `lam_max`, `n_lam` | Logarithmic wavelength grid, by default 1,600 bins from 0.2 to 200 µm |
 | `n_mu`, `n_theta`, `n_phi` | Resolution of the planetary disk, facet tilt and facet azimuth. (7, 8, 8) is default |
 | `n_layers`, `z_max_mult` | Vertical resolution and depth. Set both to `None` for automatic selection |
@@ -161,17 +163,18 @@ Start with a copy of [`soileh.PARAMS`](soileh_source/parameters.py), which conta
 
 ### Eclipse and phase geometry
 
-The eclipse spectrum uses a dayside view with the reflected-light phase correction evaluated at **first contact** by default, because you don't see the planet at zero phase if it is eclipsing (duh). Set `eclipse_phase_angle=0.0` for exactly zero-phase correction. For the actual visible portion of the planet at a specified phase, use the phase curve. Angles are in degrees, with 0° at full phase (eclipse) and 180° at new phase (transit).
+The eclipse spectrum uses a dayside view with the thermal emission and reflected-light phase correction evaluated at **first contact** by default, because you don't see the planet at zero phase if it is eclipsing (duh). Set `eclipse_phase_angle=0` for exactly zero-phase, especially if you are comparing to other models that assume a uniform dayside. For the actual visible portion of the planet at a specified phase, use the phase curve. Angles are in degrees, with 0° at full phase (eclipse) and 180° at new phase (transit).
 
 ```python
 params.update(
-    phase_curve_angles=[0.0, 30.0, 60.0, 90.0, 120.0, 150.0],
+    phase_curve_angles=[0.0, 30.0, 60.0, 90.0, 120.0, 150.0], # Default (None) will not calculate phase curve 
     return_eclipse=False,
 )
 curve = soileh.run_soileh(params, verbose=False)["phase_curve"]
 FpFs_phase_curve_ppm = 1e6 * curve["flux_ratio"]  # shape (number of angles, number of wavelengths)
 ```
 
+FYI, `eureka`with `batman_ecl` alone returns the *average* flux over the *out-of-eclipse* baseline as `fp`, but `batman_ecl` with `sinusoid_pc` returns the extrapolated mid-eclipse as `fp`. Check what your light curve model does this, but note that all of this really only matters for very close-in planets.
 
 ## Space weathering, sintering, and melting
 

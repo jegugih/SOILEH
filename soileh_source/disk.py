@@ -24,13 +24,11 @@ class RegolithSurface:
     """
     a regolith as the disk points are solved with it
         response            its column response (column.RegolithResponse)
-        exit_response       response.calculate_exit_response(observer.make_exit_nodes()), needed under a stellar disk
-                            and for a phase curve; None if nobody looks through the exit nodes
+        exit_response       response.calculate_exit_response(observer.make_exit_nodes()), which every observer looks through
         backscatter, backscatter_zero_phase     its corrections to the reflected light (scattering.build_backscatter_for_run)
         rms                 its roughness: one-directional RMS slope [deg]
         roughness_length    distance between the crests of the roughness [m]; None: no heat moves between facets
-        phases              the phase angles of a phase curve with its scattering at each (phase_curve.prepare_phases);
-                            None without a phase curve
+        phases              the phase angles that it is seen at, with its scattering at each (phase_curve.prepare_phases)
     """
 
     response: object
@@ -79,8 +77,8 @@ def solve_disk(params, regolith, system, lighting, *, theta_star, sintered=None,
     returns a DiskSolution
     regolith, sintered: the loose regolith and the rock it sinters into (RegolithSurface); sintered is None without sinter_T
     system: the starlight and the internal heat (observables.PlanetSystem); theta_star: angular radius of the star [rad]
-    seen_at_eclipse: False leaves out what only the eclipse spectrum needs, the intensities at zero phase and the contributions
-    seen_at_phases: True keeps what each point sends toward the phase angles of a phase curve, with its surface's phases
+    seen_at_eclipse: False leaves out what comes with the eclipse spectrum only, the geometric albedo and the contributions
+    seen_at_phases: True keeps what each point sends toward the phase angles of its surface's phases
     map_points: applies a function to several mu0, e.g. the map of a thread pool
     """
 

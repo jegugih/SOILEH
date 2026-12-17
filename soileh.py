@@ -49,9 +49,9 @@ def run_soileh(params, response=None, verbose=True, check_response=True, sintere
     """
     runs soileh for params (start from dict(PARAMS, ...)) and returns a dict: lam, dlam [um]; the eclipse spectrum depth
     = (Rp/R*)^2 Fp/F* with depth_thermal and depth_reflected, the planet's flux Fp [W m^-2 um^-1], Tb [K] and the albedos;
-    disk_points, the solved columns of each disk point; and "eclipse" and "phase_curve", the two solutions of the disk,
-    each with its own lighting and diagnostics (None if not asked for)
-    alpha: phase angle [rad] of the eclipse spectrum's reflected light; alpha_contact: that of first contact, the orbit's alone
+    disk_points, the solved columns of each disk point; and "eclipse" and "phase_curve", the planet seen at the eclipse's
+    phase angle and at those of the phase curve, with the diagnostics of the one disk behind both (None if not asked for)
+    alpha: phase angle [rad] at which the eclipse spectrum sees the planet; alpha_contact: that of first contact, the orbit's alone
     response: a RegolithResponse to reuse between models with the same optics, grids and column parameters; build it from
     the optics after weathering (weathering.weather_optics)
     check_response: False accepts a response built from something else, e.g. optics that are not in a file, though never
@@ -109,57 +109,42 @@ def solve_planet(params, response, verbose, check_response, sintered_response):
     alpha, theta_star = scattering.calculate_eclipse_geometry(params)
     backscatter, backscatter_zero_phase = scattering.build_backscatter_for_run(params, lam, omega_star, delta_star, alpha, theta_star)
 
-    # the sky fractions and the shadows to use for the eclipse spectrum and for the phase curve
-    eclipse_lighting, phase_lighting = pick_light_options(params)
-    has_eclipse, has_phase_curve = bool(params["return_eclipse"]), params["phase_curve_angles"] is not None
-
-    # what a column sends along the exit nodes per unit source, for an observer away from the star or under a stellar disk
-    looks_through_exit_nodes = (has_eclipse and eclipse_lighting.soft_shadows) or has_phase_curve
-    exit_response = response.calculate_exit_response(observer.make_exit_nodes()) if looks_through_exit_nodes else None
+    # what a column sends along the exit nodes per unit source, for observers in any direction
+    exit_response = response.calculate_exit_response(observer.make_exit_nodes())
     regolith = disk.RegolithSurface(response=response, exit_response=exit_response, backscatter=backscatter,
                                     backscatter_zero_phase=backscatter_zero_phase, rms=params["roughness_rms"],
                                     roughness_length=params["roughness_length"],
-                                    phases=phase_curve.prepare_phases(params, lam, backscatter, theta_star))
+                                    phases=phase_curve.prepare_phases(params, lam, backscatter, alpha, theta_star))
 
     # the rock that the regolith sinters into where it is hot enough, a regolith of its own
     sintered = None
     if params["sinter_T"] is not None:
-        sintered = build_sintered_surface(params, lam, dlam, alpha, theta_star, sintered_response, check_response,
-                                          looks_through_exit_nodes)
+        sintered = build_sintered_surface(params, lam, dlam, alpha, theta_star, sintered_response, check_response)
 
-    # the eclipse's disk serves the phase curve too if the lighting is the same
-    shares_disk = has_eclipse and has_phase_curve and phase_lighting == eclipse_lighting
-
-    # solve the disk points in parallel threads (NumPy releases the GIL)
+    # solve the disk points in parallel threads (NumPy releases the GIL), and look at them from the phase angle of the
+    # eclipse, which comes first, and from those of the phase curve
+    has_eclipse, has_phase_curve = bool(params["return_eclipse"]), params["phase_curve_angles"] is not None
     n_threads = params["n_threads"] or min(params["n_mu"], os.cpu_count())
     with ThreadPoolExecutor(n_threads) as threads:
+        solution = disk.solve_disk(params, regolith, system, pick_light_options(params), theta_star=theta_star, sintered=sintered,
+                                   seen_at_eclipse=has_eclipse, seen_at_phases=True, map_points=threads.map)
+        seen = phase_curve.calculate_phase_curve(params, response, solution, system, F_star, regolith.phases,
+                                                 exit_response=exit_response, theta_star=theta_star)
 
-        def solve_disk(lighting, *, seen_at_eclipse, seen_at_phases):
-            """ solves the disk points for one Lighting, for the eclipse spectrum, the phase curve or both """
-            return disk.solve_disk(params, regolith, system, lighting, theta_star=theta_star, sintered=sintered,
-                                   seen_at_eclipse=seen_at_eclipse, seen_at_phases=seen_at_phases, map_points=threads.map)
+    observed_phases = None
+    if has_phase_curve:
+        observed_phases = phase_curve.pick_phase_angles(seen, slice(int(has_eclipse), None))
+        observed_phases.update(observables.summarize_disk(solution, system, dlam))
+        observed_phases["f_eff"] = observables.calculate_effective_f(
+            observed_phases["Fp_thermal"] @ dlam, observed_phases["A_B"], observed_phases["starlight_caught"], system)
 
-        eclipse_disk = None
-        if has_eclipse:
-            eclipse_disk = solve_disk(eclipse_lighting, seen_at_eclipse=True, seen_at_phases=shares_disk)
-
-        # the disk points seen from each phase angle of a phase curve, solved again if its lighting differs from the eclipse's
-        phase_disk, observed_phases = None, None
-        if has_phase_curve:
-            phase_disk = eclipse_disk if shares_disk else solve_disk(phase_lighting, seen_at_eclipse=False, seen_at_phases=True)
-            observed_phases = phase_curve.calculate_phase_curve(params, response, phase_disk, system, F_star, regolith.phases,
-                                                                exit_response=exit_response, theta_star=theta_star)
-            observed_phases.update(observables.summarize_disk(phase_disk, system, dlam))
-            observed_phases["f_eff"] = observables.calculate_effective_f(
-                observed_phases["Fp_thermal"] @ dlam, observed_phases["A_B"], observed_phases["starlight_caught"], system)
-
-    # collect the results: what the run shares, then each solution of the disk with its own lighting and diagnostics
+    # collect the results: what the run shares, then the eclipse and the phase curve
     out = dict(lam=lam, dlam=dlam, Fstar=F_star, ssa=omega_star, delta=delta_star, T_max=system.T_max, S_bol=system.S_bol,
                F_int=system.F_int, z=response.z_lay, response=response, alpha=alpha,
                alpha_contact=scattering.calculate_contact_angle(params), theta_star=theta_star, backscatter=backscatter,
                sintered_response=None if sintered is None else sintered.response, eclipse=None, phase_curve=observed_phases)
     if has_eclipse:
-        out["eclipse"] = observables.summarize_eclipse(params, response, eclipse_disk, system, F_star, alpha)
+        out["eclipse"] = observables.summarize_eclipse(params, response, solution, system, phase_curve.pick_phase_angles(seen, 0))
 
     # the eclipse's results at the top level too; without an eclipse, the disk of the phase curve and no spectrum
     out.update(dict.fromkeys(ECLIPSE_RESULTS + ("A_g", "A_obs", "f_eff")))
@@ -177,7 +162,7 @@ def solve_planet(params, response, verbose, check_response, sintered_response):
     return out
 
 
-def build_sintered_surface(params, lam, dlam, alpha, theta_star, sintered_response, check_response, looks_through_exit_nodes):
+def build_sintered_surface(params, lam, dlam, alpha, theta_star, sintered_response, check_response):
     """
     builds the rock that the regolith sinters into, as a disk.RegolithSurface: its response from sinter_optics_file and
     sinter_k_cond, or sintered_response after a check, its corrections to the reflected light at the eclipse and at the
@@ -195,10 +180,10 @@ def build_sintered_surface(params, lam, dlam, alpha, theta_star, sintered_respon
     elif check_response:
         column.check_response(sintered_response, rock, lam, dlam, omega_star, delta_star)
     backscatter, backscatter_zero_phase = scattering.build_backscatter_for_run(rock, lam, omega_star, delta_star, alpha, theta_star)
-    exit_response = sintered_response.calculate_exit_response(observer.make_exit_nodes()) if looks_through_exit_nodes else None
+    exit_response = sintered_response.calculate_exit_response(observer.make_exit_nodes())
 
     return disk.RegolithSurface(response=sintered_response, exit_response=exit_response, backscatter=backscatter,
                                 backscatter_zero_phase=backscatter_zero_phase, rms=rock["roughness_rms"],
                                 roughness_length=rock["roughness_length"],
-                                phases=phase_curve.prepare_phases(rock, lam, backscatter, theta_star))
+                                phases=phase_curve.prepare_phases(rock, lam, backscatter, alpha, theta_star))
 
