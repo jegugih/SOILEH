@@ -65,7 +65,7 @@ np.savetxt("example_optics.txt", [
 ])
 
 params = dict(
-    soileh.PARAMS, # HD 260655 b is used as default system parameters
+    soileh.PARAMS,
     stellar_file="example_star.txt",
     optics_file="example_optics.txt",
     Rstar=0.4, Rp=1.2, a=0.025,
@@ -164,7 +164,7 @@ Start with a copy of [`soileh.PARAMS`](soileh_source/parameters.py), which conta
 
 ### Eclipse and phase geometry
 
-The eclipse spectrum uses a dayside view with the thermal emission and reflected-light phase correction evaluated at **first contact** by default, because you don't see the planet at zero phase if it is eclipsing (well, unless it's grazing... but then why would anyone observe it?). Set `eclipse_phase_angle=0` for exactly zero phase, especially if you are comparing to other models that assume a uniform dayside. To see the planet at several phases, use the phase curve. Phase angles are in degrees, with 0° at full phase (eclipse) and 180° at new phase (transit), while orbital phases are unitless with 0.5 at eclipse and 0 at transit. 
+The eclipse spectrum uses a dayside view with the thermal emission and reflected-light phase correction evaluated at **first contact** by default, because you don't see the planet near zero phase if it is eclipsing (well, unless it's grazing... but then why would anyone observe it?). Set `eclipse_phase_angle=0` for exactly zero phase, especially if you are comparing to other models that assume a uniform dayside. To see the planet at several phases, use the phase curve. Phase angles are in degrees, with 0° at full phase (eclipse) and 180° at new phase (transit), while orbital phases are unitless with 0.5 at eclipse and 0 at transit. 
 
 ```python
 params.update(
@@ -176,7 +176,7 @@ curve = soileh.run_soileh(params, verbose=False)["phase_curve"]
 FpFs_phase_curve_ppm = 1e6 * curve["flux_ratio"]  # shape (number of phases, number of wavelengths)
 ```
 
-FYI, `eureka` with `batman_ecl` alone returns the *average* flux over the *out-of-eclipse* baseline as `fp`, but `batman_ecl` with `sinusoid_pc` returns the extrapolated mid-eclipse as `fp`. Check what exactly your light curve model does, but note that all of this really only matters for very close-in planets.
+FYI, `eureka` with `batman_ecl` alone returns the average flux over the *out-of-eclipse* baseline as `fp`(so a longer baseline will technically lower it), but `batman_ecl` with `sinusoid_pc` returns the extrapolated mid-eclipse as `fp`. Check what exactly your light curve model does. All of this really only matters for very close-in planets.
 
 ## Space weathering, sintering, and melting
 
