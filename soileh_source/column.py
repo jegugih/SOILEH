@@ -713,6 +713,14 @@ def check_optics(lam, omega_star, delta_star):
         raise ValueError(f"omega* must lie within 0-1 at every wavelength, not {np.min(omega_star):g}-{np.max(omega_star):g}")
 
 
+def check_response_grid(response, lam, dlam):
+    """ raises an error if a prebuilt response is on other wavelengths than the run's, which no run supports """
+
+    if not (np.array_equal(response.lam, lam) and np.array_equal(response.dlam, dlam)):
+        raise ValueError("the response was built on another wavelength grid than these parameters give (lam_min, lam_max, n_lam), "
+                         "which is not supported: rebuild it on this grid")
+
+
 def check_response(response, params, lam, dlam, omega_star, delta_star):
     """ raises an error if a prebuilt response was built from other grids, optics or column parameters than this run's """
 

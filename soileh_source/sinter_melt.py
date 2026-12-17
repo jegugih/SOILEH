@@ -81,7 +81,7 @@ def calculate_melt_temperature(lam, dlam, mu0, S, F_int, n):
     return T
 
 
-def solve_melt_point(response, mu0, S, F_int, n, *, return_albedos=False):
+def solve_melt_point(response, mu0, S, F_int, n):
     """
     solves one disk point covered by melt, and returns the same dict as disk_point.solve_disk_point
     the specular reflection adds nothing to its diffuse intensity; observables.calculate_planet_flux adds the glint
@@ -104,9 +104,8 @@ def solve_melt_point(response, mu0, S, F_int, n, *, return_albedos=False):
                  energy_ratio=energy_out / (starlight + F_int), bottom_leak=0.0, U_pool=np.zeros(lam.size),
                  n_pool_iterations=0, pool_change=0.0, newton_residual=0.0, absorbed_starlight=(1.0 - reflectance) * starlight,
                  area_ratio=1.0)
-    if return_albedos:
-        point["F_reflected_to_sky"] = reflectance * mu0 * S
-        point["I_reflected_zero_phase"] = np.zeros(lam.size)
+    point["F_reflected_to_sky"] = reflectance * mu0 * S
+    point["I_reflected_zero_phase"] = np.zeros(lam.size)
 
     return point
 
@@ -332,7 +331,7 @@ def solve_zones(params, response, n_mu, mu_sinter, mu_melt, solve_regolith, solv
     if rock_points is None or mu_melt < 1.0:
         rock_points = list(map_points(solve_sintered, mu[zone == ROCK]))
     rock_points = iter(rock_points)
-    points = [solve_melt_point(response, mu0, S, F_int, params["melt_n"], return_albedos=params["return_albedos"])
+    points = [solve_melt_point(response, mu0, S, F_int, params["melt_n"])
               if kind == MELT else next(rock_points) if kind == ROCK else next(regolith_points)
               for mu0, kind in zip(mu, zone)]
 

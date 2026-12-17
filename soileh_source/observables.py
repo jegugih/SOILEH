@@ -131,18 +131,17 @@ def calculate_albedos(disk, F_reflected, A_g_glint, system, dlam):
 
 
 # ---------------------------------------------------------------- what a run returns of each solution of the disk
-def summarize_disk(disk, system, dlam, *, return_albedos=False):
+def summarize_disk(disk, system, dlam):
     """
     returns what describes a disk solution (disk.DiskSolution), as a dict: its lighting, nodes, points, sintering, melt and
-    energy balance, and with return_albedos A_s, A_B and starlight_caught
+    energy balance, and A_s, A_B and starlight_caught
     """
 
     summary = dict(lighting=disk.lighting._asdict(), lit_sky_fractions=disk.lighting.lit_sky_fractions,
                    soft_shadows=disk.lighting.soft_shadows, mu=disk.mu, wmu=disk.mu_weight, disk_points=disk.points,
                    sinter=disk.sinter, melt=disk.melt, facet_grid=disk.facet_grid, twilight_mu=disk.twilight_mu, twilight_points=disk.twilight_points,
                    energy_ratio=np.array([point["energy_ratio"] for point in disk.points]))
-    if return_albedos:
-        summary.update(calculate_sky_albedos(disk, system, dlam))
+    summary.update(calculate_sky_albedos(disk, system, dlam))
 
     return summary
 
@@ -152,7 +151,7 @@ def summarize_eclipse(params, response, disk, system, F_star, alpha):
     returns the eclipse spectrum of a disk solution and its diagnostics, as a dict: depth = (Rp/R*)^2 Fp/F*, the planet's
     flux Fp [W m^-2 um^-1] and the brightness temperature Tb [K], each also for thermal light alone (_thermal; depth
     and Fp for reflected light too); beaming, the bolometric flux over a zero-albedo bare-rock dayside's; what
-    summarize_disk returns; and, if asked for, the albedos with f_eff (calculate_effective_f) and the contributions
+    summarize_disk returns; the albedos with f_eff (calculate_effective_f); and, if asked for, the contributions
     F_star: flux at the stellar surface [W m^-2 um^-1]; alpha: phase angle of the reflected light [rad]
     """
 
@@ -174,8 +173,7 @@ def summarize_eclipse(params, response, disk, system, F_star, alpha):
         summary["contributions"] = contribution.calculate_disk_contributions(
             disk.mu, disk.mu_weight, disk.points, response.z_int, F_thermal, twilight_weight=disk.twilight_weight,
             twilight_points=disk.twilight_points)
-    if params["return_albedos"]:
-        summary.update(calculate_albedos(disk, F_reflected, A_g_glint, system, dlam))
-        summary["f_eff"] = float(calculate_effective_f(np.sum(F_thermal * dlam), summary["A_B"], summary["starlight_caught"], system))
+    summary.update(calculate_albedos(disk, F_reflected, A_g_glint, system, dlam))
+    summary["f_eff"] = float(calculate_effective_f(np.sum(F_thermal * dlam), summary["A_B"], summary["starlight_caught"], system))
 
     return summary

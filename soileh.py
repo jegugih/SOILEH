@@ -53,7 +53,8 @@ def run_soileh(params, response=None, verbose=True, check_response=True, sintere
     alpha: phase angle [rad] of the eclipse spectrum's reflected light; alpha_contact: that of first contact, the orbit's alone
     response: a RegolithResponse to reuse between models with the same optics, grids and column parameters; build it from
     the optics after weathering (weathering.weather_optics)
-    check_response: False accepts a response built from something else, e.g. optics that are not in a file; the optics
+    check_response: False accepts a response built from something else, e.g. optics that are not in a file, though never
+    one on another wavelength grid; the optics
     that it was built from then stand for those of optics_file and its weathering everywhere, also in what the observer sees
     sintered_response: with sinter_T, a RegolithResponse of the sintered rock to reuse, built for list_sintered_parameters(params)
     blackbody = True in params runs a smooth blackbody instead, whatever the optics, the surface settings and the responses
@@ -80,6 +81,9 @@ def solve_planet(params, response, verbose, check_response, sintered_response):
     # not to be checked brings its own optics
     lam, dlam, lam_edges = grids.make_wavelength_grid(params)
     F_star = read.read_stellar_flux(params["stellar_file"], lam_edges, params["stellar_flux_scale"])
+    for prebuilt in (response, sintered_response):
+        if prebuilt is not None:
+            column.check_response_grid(prebuilt, lam, dlam)
     # the porosity and the grain size as the optics table gives them, where "file" asks for that
     if any(isinstance(params[name], str) for name in TABLE_PROPERTIES):
         if params["optics_file"] is None:
@@ -143,10 +147,9 @@ def solve_planet(params, response, verbose, check_response, sintered_response):
             phase_disk = eclipse_disk if shares_disk else solve_disk(phase_lighting, seen_at_eclipse=False, seen_at_phases=True)
             observed_phases = phase_curve.calculate_phase_curve(params, response, phase_disk, system, F_star, regolith.phases,
                                                                 exit_response=exit_response, theta_star=theta_star)
-            observed_phases.update(observables.summarize_disk(phase_disk, system, dlam, return_albedos=params["return_albedos"]))
-            if params["return_albedos"]:
-                observed_phases["f_eff"] = observables.calculate_effective_f(
-                    observed_phases["Fp_thermal"] @ dlam, observed_phases["A_B"], observed_phases["starlight_caught"], system)
+            observed_phases.update(observables.summarize_disk(phase_disk, system, dlam))
+            observed_phases["f_eff"] = observables.calculate_effective_f(
+                observed_phases["Fp_thermal"] @ dlam, observed_phases["A_B"], observed_phases["starlight_caught"], system)
 
     # collect the results: what the run shares, then each solution of the disk with its own lighting and diagnostics
     out = dict(lam=lam, dlam=dlam, Fstar=F_star, ssa=omega_star, delta=delta_star, T_max=system.T_max, S_bol=system.S_bol,

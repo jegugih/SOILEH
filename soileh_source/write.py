@@ -150,8 +150,7 @@ def print_summary(params, out):
     if out["backscatter"] is not None:
         print_backscatter(out)
     print_disk_points(out)
-    if params["return_albedos"]:
-        print(f"[albedo] Bond albedo A_B = {out['A_B']:.4f}")
+    print(f"[albedo] Bond albedo A_B = {out['A_B']:.4f}")
     if out["sinter"] is not None:
         print(f"[sinter] {make_sinter_summary(params, out['sinter'])}")
     if out["melt"] is not None:
@@ -415,7 +414,7 @@ def list_output_files(params):
         return []
     endings = []
     if params["return_eclipse"]:
-        endings += ["_spectrum.txt"] + ["_albedo.txt"] * bool(params["return_albedos"])
+        endings += ["_spectrum.txt", "_albedo.txt"]
         endings += ["_contributions.npz"] * bool(params["return_contributions"])
     endings += ["_Tprofiles.txt", "_columns.npz"] + ["_phase_curve.txt"] * (params["phase_curve_angles"] is not None)
 
@@ -424,7 +423,8 @@ def list_output_files(params):
 
 def write_outputs(params, out):
     """
-    writes all output files of a run; the spectrum, the albedos and the contributions only with an eclipse spectrum
+    writes all output files of a run; the spectrum and the albedos only with an eclipse spectrum, and with it the
+    contributions if they were asked for
     the metadata is written last and says which results the run has: an older one under the same prefix goes first, so
     that an interrupted run leaves none, and files of results that this run doesn't have are not its own
     """
@@ -436,8 +436,7 @@ def write_outputs(params, out):
     if out["eclipse"] is not None:
         header = make_header(params, out, out["eclipse"])
         write_spectrum(prefix, header, out)
-        if params["return_albedos"]:
-            write_albedos(prefix, header, out)
+        write_albedos(prefix, header, out)
         if out["contributions"] is not None:
             write_contributions(prefix, out)
     write_temperature_profiles(prefix, out)

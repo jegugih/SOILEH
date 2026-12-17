@@ -303,15 +303,13 @@ def calculate_phase_averages(backscatter, alpha, theta_star, finite_star=True, l
 
 
 def build_backscatter_for_run(params, lam, omega_star, delta_star, alpha, theta_star):
-    """ builds the corrections for the observer and, with return_albedos, for zero phase and a point star; None where not needed """
+    """ builds the corrections for the observer and, for the geometric albedo, for zero phase and a point star; None if all are off """
 
     if not is_backscatter_on(params):
         return None, None
 
     backscatter = build_backscatter(params, lam, omega_star, delta_star, alpha, theta_star)
-    backscatter_zero_phase = None
-    if params["return_albedos"]:
-        params_zero_phase = dict(params, eclipse_phase_angle=0.0, finite_star=False)
-        backscatter_zero_phase = build_backscatter(params_zero_phase, lam, omega_star, delta_star, 0.0, theta_star)
+    params_zero_phase = dict(params, eclipse_phase_angle=0.0, finite_star=False)
+    backscatter_zero_phase = build_backscatter(params_zero_phase, lam, omega_star, delta_star, 0.0, theta_star)
 
     return backscatter, backscatter_zero_phase

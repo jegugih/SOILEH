@@ -75,7 +75,6 @@ PARAMS = dict(                # units and meaning beside each
     strict=False,             # True: a solve that doesn't converge, or leaves the tabulated temperatures, is an error, not a warning
 
     return_eclipse=True,      # False: the phase curve only, without the eclipse spectrum and its solve of the disk
-    return_albedos=True,      # also return A_g (zero phase), A_s(lambda), A_B and A_obs; writes {prefix}_albedo.txt
     return_contributions=False,  # also return where starlight is absorbed and thermal light is emitted, by layer; writes {prefix}_contributions.npz
     out_prefix=None,          # path prefix for the output files; None = no files
 )

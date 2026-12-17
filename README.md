@@ -17,7 +17,7 @@ SOILEH is primarily a radiative transfer code. It models each surface facet as a
 
 SOILEH exists to identify which effects matter in interpreting rocky exoplanets' thermal emission and reflection in secondary eclipse and phase curve observations with JWST. So not every modeled effect may be important (in fact, most aren't). In the future, the code will also be adapted to make predictions for HWO and ELT.
 
-The code has no connection to the radiative-convective equilibrium atmosphere and surface code `HELIOS`, other than the coincidental and rather brilliant pun of its namesake ("Sorry, what does your code do again, sorry? Just some *soil, eh?*").
+The code has no formal connection to the radiative-convective equilibrium atmosphere and surface code `HELIOS`, other than the coincidental and rather brilliant pun of its namesake ("Sorry, what does your code do again, sorry? Just some *soil, eh?*").
 
 Any questions or concerns would be appreciated and should be directed to jih@stsci.edu. 
 
@@ -64,7 +64,7 @@ np.savetxt("example_optics.txt", [
 ])
 
 params = dict(
-    soileh.PARAMS,
+    soileh.PARAMS, # HD 260655 b is used as default system parameters
     stellar_file="example_star.txt",
     optics_file="example_optics.txt",
     Rstar=0.4, Rp=1.2, a=0.025,
@@ -157,7 +157,7 @@ Start with a copy of [`soileh.PARAMS`](soileh_source/parameters.py), which conta
 | `n_mu`, `n_theta`, `n_phi` | Resolution of the planetary disk, facet tilt and facet azimuth |
 | `n_layers`, `z_max_mult` | Vertical resolution and depth. Set both to `None` for automatic selection |
 | `strict` | Raise an error on convergence warnings or temperatures outside the tabulated range |
-| `blackbody` | Set `True` to ignore most options and calculate a slab blackbody smooth sphere     |
+| `blackbody` | Set `True` to ignore most options and get a smooth, opaque, blackbody sphere       |
 
 ### Eclipse and phase geometry
 
@@ -207,14 +207,15 @@ Similar to sintering, SOILEH allows for melting the surface where it is hot enou
 
 ## Reading results
 
-`run_soileh` returns a dictionary. Spectral flux ratios are dimensionless. Multiply by $10^6$ for ppm.
+`run_soileh` returns a dictionary. Spectral flux ratios are unitless; multiply by $10^6$ for ppm.
 
 | Key | Contents |
 |---|---|
 | `lam`, `dlam` | Wavelength centers and bin widths in µm |
 | `depth`, `depth_thermal`, `depth_reflected` | Total, thermal and reflected eclipse spectra |
 | `Tb`, `Tb_thermal` | Brightness temperatures in K from total and thermal light |
-| `A_g`, `A_s`, `A_B` | Geometric, spherical and Bond albedo when requested |
+| `A_g`, `A_s`, `A_B` | Geometric, spherical and Bond albedo   |
+| `f_eff`                    |  "Effective" redistribution factor ($$f>2/3$$ with beaming)                                                       |
 | `z`, `disk_points` | Layer depths in metres and solutions at individual disk points |
 | `phase_curve` | Phase angles and spectra, including `flux_ratio_thermal` and `flux_ratio_reflected`, when requested |
 

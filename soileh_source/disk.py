@@ -98,7 +98,7 @@ def solve_disk(params, regolith, system, lighting, *, theta_star, sintered=None,
                 backscatter=surface.backscatter, backscatter_zero_phase=surface.backscatter_zero_phase,
                 exit_response=surface.exit_response, phases=surface.phases if seen_at_phases and observed else None,
                 return_intensity=seen_at_eclipse and observed,
-                return_albedos=params["return_albedos"] and observed,
+                return_albedos=observed,
                 return_contributions=params["return_contributions"] and seen_at_eclipse and observed)
 
         return facet_grid, solve
