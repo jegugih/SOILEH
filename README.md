@@ -8,6 +8,7 @@ The model combines:
 
 - sub-surface temperature gradients with internal heating and vertical thermal conductivity;
 - thermal beaming due to surface roughness and mutual heating/shadowing;
+- lateral thermal conduction between facets;
 - initial single-scattering reflection (e.g. opposition effects);
 - space weathering with iron or graphite;
 - partial sintering and melting of the surface near the sub-stellar point. 
@@ -151,13 +152,11 @@ Start with a copy of [`soileh.PARAMS`](soileh_source/parameters.py), which conta
 | `Rstar`, `Rp`, `a` | Stellar radius in solar radii, planet radius in Earth radii, orbital distance in AU |
 | `k_cond`, `T_int` | Thermal conductivity in W m⁻¹ K⁻¹ and internal effective temperature in K |
 | `roughness_rms` | One-directional RMS slope in degrees. Zero gives a smooth sphere |
-| `roughness_length` | Distance between the crests of the roughness in m (default: 0.01). Facets conduct heat to each other over it, which evens out their temperatures: strongly in solid rock, hardly in powder. `roughness_rms` should be the slope at about this distance. Set `None` for facets that exchange no heat by conduction |
-| `rerad` | Allow radiative exchange between facets     |
+| `roughness_length` | A horizontal size scale of facets in m, used to scale the lateral conduction; doesn't affect the beaming directly. Default `None` turns it off    |
 | `exact_angles` | Use the angular solution for isotropic scattering. The default uses two streams |
 | `lam_min`, `lam_max`, `n_lam` | Logarithmic wavelength grid, by default 1,600 bins from 0.2 to 200 µm |
 | `n_mu`, `n_theta`, `n_phi` | Resolution of the planetary disk, facet tilt and facet azimuth. (7, 8, 8) is default |
 | `n_layers`, `z_max_mult` | Vertical resolution and depth. Set both to `None` for automatic selection |
-| `strict` | Raise an error on convergence warnings or temperatures outside the tabulated range |
 | `blackbody` | Set `True` to ignore most options and get a smooth, opaque, blackbody sphere       |
 
 ### Eclipse and phase geometry
@@ -199,7 +198,7 @@ These tables cover 0.21–55.6 µm, and SOILEH holds the end values beyond them 
 
 ### Sintering
 
-SOILEH allows for welding the regolith into rock where it is hot enough. Set `sinter_T` in K to specify the threshold temperature (default `None` which turns sintering off). Disk points whose mean column exceeds this temperature are solved again with separate optical properties, conductivity, and roughness. Set them by `sinter_optics_file` (same format as the regolith's), `sinter_k_cond` (default: 2 W m⁻¹ K⁻¹), `sinter_roughness_rms`, and `sinter_roughness_length` (default: the regolith's values). By default the hottest layer in the column sets the threshold. Use `sinter_test="surface"` to check the top layer only. The rock has no shadow-hiding surge. 
+SOILEH allows for welding the regolith into rock where it is hot enough. Set `sinter_T` in K to specify the threshold temperature (default `None` which turns sintering off). Disk points whose mean column exceeds this temperature are solved again with separate optical properties, conductivity, and roughness. Set them by `sinter_optics_file` (same format as the regolith's), `sinter_k_cond` (default: 2 W m⁻¹ K⁻¹), `sinter_roughness_rms`, and `sinter_roughness_length` (default: the regolith's values). You probably want to use a higher conductivity, lower RMS, and longer length to be physical, but this isn't enforced. By default the hottest layer in the column sets the threshold. Use `sinter_test="surface"` to check the top layer only. The rock has no shadow-hiding surge. 
 
 ### Melt
 
@@ -222,4 +221,4 @@ Similar to sintering, SOILEH allows for melting the surface where it is hot enou
 
 Set `out_prefix` to a non-empty string (e.g. `run`) to save files. The [writer](soileh_source/write.py) records parameters and input hashes in `run_metadata.json`, temperature profiles in `run_Tprofiles.txt` and column data in `run_columns.npz`. Depending on the requested calculations, it also writes `run_spectrum.txt`, `run_albedo.txt`, `run_phase_curve.txt` and layer contributions in `run_contributions.npz` (`return_contributions=True`).
 
-For scientific use, make sure to perform a sensitivity test to e.g. wavelength coverage, vertical resolution, disk sampling, and facet sampling to make sure enough points are used. Note that each facet has a steady-state, one-dimensional subsurface column. The columns of a disk point are coupled radiatively at the top, and by conduction through their mean column only. The model omits heat transport between disk points, time-dependent heating, and (very thin) atmospheric transport. See [known_issues](docs/KNOWN_ISSUES.md) for details. Use at your own risk.
+For scientific use, make sure to perform a sensitivity test to e.g. wavelength coverage, vertical resolution, disk sampling, and facet sampling to make sure enough points are used. Note that each facet has a steady-state, one-dimensional subsurface column. The columns of a disk point are coupled radiatively at the top, and by conduction through their mean column only. The model omits planet-scale heat transport between disk points, time-dependent heating, and (very thin) atmospheric transport. See [known_issues](docs/KNOWN_ISSUES.md) for details. Use at your own risk.

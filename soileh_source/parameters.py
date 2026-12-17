@@ -20,8 +20,8 @@ PARAMS = dict(                # units and meaning beside each
     T_int=0.0,                # [K]
 
     roughness_rms=30.0,       # one-directional RMS slope [deg]; 0 = smooth sphere
-    roughness_length=0.01,    # [m] distance between the crests of the roughness, over which facets conduct heat to each other;
-                              # None: facets too large for that, no heat moves sideways
+    roughness_length=None,    # [m] distance between the crests of the roughness, over which facets conduct heat to each other;
+                              # None = off: facets too large for that
     rerad=True,               # radiative exchange between facets
     lit_sky_fractions="auto", # True: the lit and the shaded parts of a facet see their own shares of the sky; False: by tilt only;
                               # "auto": True for the phase curve, False for the eclipse spectrum
