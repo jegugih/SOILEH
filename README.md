@@ -15,7 +15,9 @@ The model combines:
 
 SOILEH is primarily a radiative transfer code. It models each surface facet as a subsurface column that the stellar light penetrates with corresponding incident angle and is then absorbed or scattered per layer. Nearby facets are then radiatively coupled through a shared pool that sums the fluxes that emerges from the top of the columns, which is then redistributed based on each facet's tilt and how much of its own sky is blocked. Once a steady-state temperature structure is found, SOILEH then computes the emergent flux for an observer at a given phase. 
 
-The code has no connection to the radiative-convective equilibrium atmosphere and surface code `HELIOS`, other than the coincidental and rather brilliant pun of its namesake ("Sorry, what does your code do again, sorry? Just *soil, eh?*").
+SOILEH exists to identify which effects matter in interpreting rocky exoplanets' thermal emission and reflection in secondary eclipse and phase curve observations with JWST. So not every modeled effect may be important (in fact, most aren't). In the future, the code will also be adapted to make predictions for HWO and ELT.
+
+The code has no connection to the radiative-convective equilibrium atmosphere and surface code `HELIOS`, other than the coincidental and rather brilliant pun of its namesake ("Sorry, what does your code do again, sorry? Just some *soil, eh?*").
 
 Any questions or concerns would be appreciated and should be directed to jih@stsci.edu. 
 
