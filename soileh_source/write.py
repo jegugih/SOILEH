@@ -15,6 +15,7 @@ from soileh_source import facets
 from soileh_source import observer
 from soileh_source import phase_curve
 from soileh_source import stellar_disk
+from soileh_source.parameters import list_sintered_parameters
 
 # arrays of each disk point in {prefix}_columns.npz: name in the file, name in the code
 SAVED_COLUMN_ARRAYS = dict(T="T", c="cos_incidence", area="area", v="exchange_fraction", weight="visible_weight", it="tilt_bin")
@@ -37,11 +38,12 @@ def make_melt_summary(melt):
 def make_sinter_summary(params, sinter):
     """ makes a one-line summary of the sintering """
 
-    rms = params["rms"] if params["sinter_rms"] is None else params["sinter_rms"]
+    rock = list_sintered_parameters(params)
 
     return (f"sinter_T = {sinter['T_sinter']:g} K ({sinter['test']}): dayside share of loose regolith above it "
             f"{sinter['f_above']:.3f} (mu0 > {sinter['mu_edge']:.4f}), {sinter['f_sintered']:.3f} sintered rock of "
-            f"{params['sinter_optics_file']}, k_cond = {params['sinter_k_cond']:g} W/m/K, rms = {rms:g} deg")
+            f"{params['sinter_optics_file']}, k_cond = {rock['k_cond']:g} W/m/K, roughness_rms = {rock['roughness_rms']:g} deg, "
+            f"roughness_length = {rock['roughness_length']} m")
 
 
 def make_backscatter_header(params, out):
@@ -84,8 +86,8 @@ def make_header(params, out, solution):
     header = (f"optics = {optics}{weathered}; star = {params['stellar_file']}; "
               f"Rstar = {params['Rstar']} R_sun, Rp = {params['Rp']} R_earth, "
               f"a = {params['a']} AU, k_cond = {params['k_cond']} W/m/K, T_int = {params['T_int']} K, "
-              f"rms = {params['rms']} deg one-directional (total {facets.convert_rms_to_total(params['rms']):.2f} deg), "
-              f"rerad = {params['rerad']}, "
+              f"roughness_rms = {params['roughness_rms']} deg one-directional (total {facets.convert_rms_to_total(params['roughness_rms']):.2f} deg), "
+              f"roughness_length = {params['roughness_length']} m, rerad = {params['rerad']}, "
               f"n_mu = {params['n_mu']}, n_theta = {params['n_theta']}, n_phi = {params['n_phi']}; ")
     if "beaming" in solution:
         header += f"beaming = {solution['beaming']:.5f}, "
@@ -158,7 +160,7 @@ def print_summary(params, out):
     if out["phase_curve"] is not None:
         print_phase_curve(out)
     beaming = "no eclipse spectrum" if out["eclipse"] is None else f"F_p / (2/3 S + F_int) = {out['beaming']:.4f}"
-    print(f"[disk] rms = {params['rms']:g}, rerad = {params['rerad']}, lit_sky_fractions = {out['lit_sky_fractions']}, "
+    print(f"[disk] roughness_rms = {params['roughness_rms']:g}, rerad = {params['rerad']}, lit_sky_fractions = {out['lit_sky_fractions']}, "
           f"soft_shadows = {out['soft_shadows']}: {beaming}, "
           f"energy out/in = {out['energy_ratio'].min():.6f}-{out['energy_ratio'].max():.6f}, "
           f"area ratio = {out['facet_grid'].area_ratio:.3f}")
@@ -344,8 +346,9 @@ def make_metadata(params, out):
                                 header=read_file_header(params["optics_file"])),
                     star=dict(file=params["stellar_file"], sha256=hash_file(params["stellar_file"]),
                               header=read_file_header(params["stellar_file"]))),
-        rms=dict(one_directional_deg=params["rms"], total_deg=facets.convert_rms_to_total(params["rms"]),
-                 convention="rms is the one-directional RMS slope; labels made before 2026-11-22 gave the total slope"),
+        roughness_rms=dict(one_directional_deg=params["roughness_rms"],
+                           total_deg=facets.convert_rms_to_total(params["roughness_rms"]),
+                           convention="roughness_rms is the one-directional RMS slope; labels made before 2026-11-22 gave the total slope"),
         column=dict(exact_angles=response.exact_angles, n_layers=response.n_layers, n_layers_needed=response.n_layers_needed,
                     z_max_mult=response.z_max_mult, top_layer_um=response.dz[0] * 1e6, bottom_depth_um=response.z_int[-1] * 1e6,
                     beam_leak=response.beam_leak, k_cond=response.k_cond),

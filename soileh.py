@@ -22,6 +22,7 @@ from soileh_source import disk
 from soileh_source import disk_point
 from soileh_source import facets
 from soileh_source import grids
+from soileh_source import lateral
 from soileh_source import sinter_melt
 from soileh_source import observables
 from soileh_source import observer
@@ -116,7 +117,8 @@ def solve_planet(params, response, verbose, check_response, sintered_response):
     looks_through_exit_nodes = (has_eclipse and eclipse_lighting.soft_shadows) or has_phase_curve
     exit_response = response.calculate_exit_response(observer.make_exit_nodes()) if looks_through_exit_nodes else None
     regolith = disk.RegolithSurface(response=response, exit_response=exit_response, backscatter=backscatter,
-                                    backscatter_zero_phase=backscatter_zero_phase, rms=params["rms"],
+                                    backscatter_zero_phase=backscatter_zero_phase, rms=params["roughness_rms"],
+                                    roughness_length=params["roughness_length"],
                                     phases=phase_curve.prepare_phases(params, lam, backscatter, theta_star))
 
     # the rock that the regolith sinters into where it is hot enough, a regolith of its own
@@ -196,6 +198,7 @@ def build_sintered_surface(params, lam, dlam, alpha, theta_star, sintered_respon
     exit_response = sintered_response.calculate_exit_response(observer.make_exit_nodes()) if looks_through_exit_nodes else None
 
     return disk.RegolithSurface(response=sintered_response, exit_response=exit_response, backscatter=backscatter,
-                                backscatter_zero_phase=backscatter_zero_phase, rms=rock["rms"],
+                                backscatter_zero_phase=backscatter_zero_phase, rms=rock["roughness_rms"],
+                                roughness_length=rock["roughness_length"],
                                 phases=phase_curve.prepare_phases(rock, lam, backscatter, theta_star))
 

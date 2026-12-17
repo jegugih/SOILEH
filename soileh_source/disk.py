@@ -11,6 +11,7 @@ import numpy as np
 from soileh_source import disk_point
 from soileh_source import facets
 from soileh_source import grids
+from soileh_source import lateral
 from soileh_source import sinter_melt
 from soileh_source import stellar_disk
 from soileh_source.parameters import Lighting
@@ -27,6 +28,7 @@ class RegolithSurface:
                             and for a phase curve; None if nobody looks through the exit nodes
         backscatter, backscatter_zero_phase     its corrections to the reflected light (scattering.build_backscatter_for_run)
         rms                 its roughness: one-directional RMS slope [deg]
+        roughness_length    distance between the crests of the roughness [m]; None: no heat moves between facets
         phases              the phase angles of a phase curve with its scattering at each (phase_curve.prepare_phases);
                             None without a phase curve
     """
@@ -36,6 +38,7 @@ class RegolithSurface:
     backscatter: Optional[dict]
     backscatter_zero_phase: Optional[dict]
     rms: float
+    roughness_length: Optional[float] = None
     phases: Optional[object] = None
 
 
@@ -87,6 +90,8 @@ def solve_disk(params, regolith, system, lighting, *, theta_star, sintered=None,
         """ returns the facets of a surface and solve(mu0), which solves one of its disk points """
         facet_grid = facets.FacetGrid(surface.rms, n_theta=params["n_theta"], n_phi=params["n_phi"],
                                       lit_sky_fractions=lighting.lit_sky_fractions, disk_sources=disk_sources)
+        lateral_conductance = lateral.calculate_lateral_conductance(surface.response.z_int, surface.response.k_cond,
+                                                                    surface.roughness_length if surface.rms > 0 else None)
 
         def solve(mu0, observed=True):
             """
@@ -95,6 +100,7 @@ def solve_disk(params, regolith, system, lighting, *, theta_star, sintered=None,
             """
             return disk_point.solve_disk_point(
                 surface.response, facet_grid, mu0, system.S, F_int=system.F_int, rerad=params["rerad"],
+                lateral_conductance=lateral_conductance,
                 backscatter=surface.backscatter, backscatter_zero_phase=surface.backscatter_zero_phase,
                 exit_response=surface.exit_response, phases=surface.phases if seen_at_phases and observed else None,
                 return_intensity=seen_at_eclipse and observed,

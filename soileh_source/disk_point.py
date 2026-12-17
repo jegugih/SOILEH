@@ -1,5 +1,6 @@
 """
 solves one point of the disk: all its facets as regolith columns, coupled through a well-mixed pool of diffuse light
+and through the heat that they conduct sideways (lateral.py)
 symbols as in column.py; mu0: cosine of the stellar zenith angle; l wavelength, i layers, n columns
 """
 
@@ -11,12 +12,14 @@ import numpy as np
 
 from soileh_source import contribution
 from soileh_source import facets
+from soileh_source import lateral
 from soileh_source import observer
 from soileh_source import phys_const as pc
 from soileh_source import planck
 from soileh_source.column import ConvergenceWarning
 
-POOL_TOLERANCE = 1e-6           # largest change of the pool's spectrum between iterations, relative to its power
+POOL_TOLERANCE = 1e-6           # largest change of the pool's spectrum between iterations, relative to its power, and largest
+                                # heat that the facets' exchange may create, relative to their mean heating
 N_POOL_MAX = 30
 T_FLOOR = 20.0                  # lowest first-guess temperature, in K
 GUESS_EMISSIVITY = 0.9          # factor on the absorbed flux in the first guess of the column temperatures
@@ -50,7 +53,9 @@ class RadiationPool:
         exchanges               False if no facet sees another or nothing heats them: the pool is dark, and the rest unset
         weight                  area times exchange fraction of each column, (n)
         reflection_sum          1 - beta R, which sums the reflections between facets, (l)
+        beta                    mean share of the pool's light that the columns send back into it
         power, power_thermal    power of the pool and of its thermal part [W m^-2]
+        power_radiative         power of the pool if no heat moves sideways [W m^-2]
     """
 
     U_thermal: np.ndarray
@@ -58,8 +63,10 @@ class RadiationPool:
     exchanges: bool = False
     weight: Optional[np.ndarray] = None
     reflection_sum: Optional[np.ndarray] = None
+    beta: float = 0.0
     power: float = 0.0
     power_thermal: float = 0.0
+    power_radiative: float = 0.0
 
 
 # ---------------------------------------------------------------- the starlight
@@ -125,11 +132,19 @@ def build_pool(response, columns, beam, F_int):
     U_thermal *= power_thermal / np.sum(U_thermal * response.dlam)
 
     return RadiationPool(U_thermal=U_thermal, U_stellar=U_stellar, exchanges=True, weight=weight, reflection_sum=reflection_sum,
-                         power=power, power_thermal=power_thermal)
+                         beta=beta, power=power, power_thermal=power_thermal, power_radiative=power)
 
 
-def update_thermal_pool(response, pool, T_lay):
-    """ updates the pool's thermal spectrum from the column temperatures, and returns its relative change """
+def update_thermal_pool(response, pool, T_lay, lateral_gain=None):
+    """
+    updates the pool's thermal spectrum from the column temperatures, and returns its relative change
+    lateral_gain: heat that each column gains sideways and radiates too [W m^-2], (n)
+    """
+
+    # the heat that moves sideways adds up to zero over the facets, but not over what each of them sends into the pool
+    if lateral_gain is not None:
+        pool.power = pool.power_radiative + np.sum(pool.weight * lateral_gain) / pool.weight.sum() / (1.0 - pool.beta)
+        pool.power_thermal = max(pool.power - np.sum(pool.U_stellar * response.dlam), 0.0)
 
     B = planck.calculate_planck(response.lam, T_lay)
     U_thermal = response.calculate_thermal_flux(B) @ pool.weight / pool.weight.sum() / pool.reflection_sum
@@ -141,12 +156,13 @@ def update_thermal_pool(response, pool, T_lay):
     return change
 
 
-def solve_temperatures(response, columns, pool, heating_fixed, mu0):
+def solve_temperatures(response, columns, pool, heating_fixed, mu0, lateral_conductance=None):
     """
-    solves the column temperatures and the pool's thermal spectrum in turn, which leaves the pool converged
+    solves the column temperatures, the pool's thermal spectrum and the mean column in turn, until none of them changes
     heating_fixed: what heats each layer whatever the pool does, the beam and the interior [W m^-2], (i, n)
+    lateral_conductance: of each layer to the mean column [W m^-2 K^-1], (i); None: no heat moves sideways
     returns T_lay (i, n), the largest residual of the last temperature solve relative to a column's heating, the number
-    of iterations and the last relative change of the pool
+    of iterations and the last relative change of the pool, or the heat that the facets' exchange created if that is larger
     """
 
     def calculate_heating():
@@ -159,20 +175,39 @@ def solve_temperatures(response, columns, pool, heating_fixed, mu0):
     T_guess = np.maximum((GUESS_EMISSIVITY * heating.sum(axis=0) / pc.SIGMA_SB)**0.25, T_FLOOR)
     T_lay = np.broadcast_to(T_guess, heating.shape).copy()
 
-    # without exchange, one solve is enough
-    if not pool.exchanges:
+    # without exchange of any kind, one solve is enough
+    exchanges_heat = lateral_conductance is not None and columns.area.size > 1 and heating.sum() > 0
+    if not pool.exchanges and not exchanges_heat:
         return *response.solve_temperature(heating_fixed, T_lay, return_residual=True), 1, 0.0
 
-    # otherwise iterate, with one last solve once the pool has converged
+    # the mean column that the facets exchange heat with
+    if exchanges_heat:
+        mean_heating = np.sum(columns.area * heating.sum(axis=0)) / columns.area.sum()
+        mean_column = lateral.MeanColumn(response, lateral_conductance, columns.area, T_lay, mean_heating)
+
+    def solve_columns(T_guess):
+        """ solves the columns in the light of the pool and beside the mean column as they stand """
+        if not exchanges_heat:
+            return response.solve_temperature(calculate_heating(), T_guess, return_residual=True)
+        return response.solve_temperature(calculate_heating() + mean_column.calculate_heating(), T_guess,
+                                          lateral_conductance=lateral_conductance, mean_heating=mean_heating,
+                                          return_residual=True)
+
+    # otherwise iterate, with one last solve once the pool and the mean column have converged
+    change, created_heat = 0.0, 0.0
     for n_iterations in range(1, N_POOL_MAX + 1):
-        T_lay, residual = response.solve_temperature(calculate_heating(), T_lay, return_residual=True)
-        change = update_thermal_pool(response, pool, T_lay)
-        if change < POOL_TOLERANCE:
-            return *response.solve_temperature(calculate_heating(), T_lay, return_residual=True), n_iterations, change
+        T_lay, residual = solve_columns(T_lay)
+        if pool.exchanges:
+            change = update_thermal_pool(response, pool, T_lay, mean_column.calculate_gain(T_lay) if exchanges_heat else None)
+        if exchanges_heat:
+            created_heat = mean_column.update(T_lay)
+        if change < POOL_TOLERANCE and created_heat < POOL_TOLERANCE:
+            return *solve_columns(T_lay), n_iterations, max(change, created_heat)
 
-    warnings.warn(f"pool not converged at mu0d = {mu0:.3f}: change {change:.2e}", ConvergenceWarning)
+    warnings.warn(f"facets not converged at mu0d = {mu0:.3f}: change of the pool {change:.2e}, heat created between them "
+                  f"{created_heat:.2e}", ConvergenceWarning)
 
-    return T_lay, residual, n_iterations, change
+    return T_lay, residual, n_iterations, max(change, created_heat)
 
 
 def calculate_energy_balance(response, columns, U_top, *, mu0, S, F_int, bottom_leak):
@@ -227,13 +262,14 @@ def observe_through_exit_nodes(exit_response, point, view_weights, emission, *, 
 
 
 # ---------------------------------------------------------------- one disk point
-def solve_disk_point(response, facet_grid, mu0, S, *, F_int=0.0, rerad=True, backscatter=None, backscatter_zero_phase=None,
-                     exit_response=None, phases=None, return_intensity=True, return_albedos=False, return_contributions=False):
+def solve_disk_point(response, facet_grid, mu0, S, *, F_int=0.0, rerad=True, lateral_conductance=None, backscatter=None,
+                     backscatter_zero_phase=None, exit_response=None, phases=None, return_intensity=True, return_albedos=False, return_contributions=False):
     """
     solves one disk point and returns it as a dict: its columns (the fields of facets.FacetColumns, and "columns"
     itself), their temperatures T (i, n), the pool's spectra, the energy balance, the convergence, and area_ratio, the
     true area of all facets per unit horizontal area, with the shade that has no columns
     S: starlight at the planet [W m^-2 um^-1]; F_int: internal heat flux [W m^-2]; rerad: the facets exchange light
+    lateral_conductance: of each layer to the mean column, lateral.calculate_lateral_conductance (i); None: no heat moves sideways
     backscatter, backscatter_zero_phase: corrections to the reflected light for the observer and for zero phase
     (scattering.build_backscatter_for_run); they change only what is seen
     exit_response: response.calculate_exit_response(observer.make_exit_nodes()), needed under a stellar disk and for phases
@@ -247,7 +283,7 @@ def solve_disk_point(response, facet_grid, mu0, S, *, F_int=0.0, rerad=True, bac
     n_lam = response.lam.size
 
     # the facets as columns; the shadowed area keeps its own if anything heats them: other facets, or the interior
-    columns = facet_grid.build_columns(mu0, rerad=rerad, keep_shaded=rerad or F_int > 0)
+    columns = facet_grid.build_columns(mu0, rerad=rerad, keep_shaded=rerad or F_int > 0 or lateral_conductance is not None)
 
     # who looks through the exit nodes: the eclipse's observer under a stellar disk, and those of a phase curve
     views = observer.build_point_views(facet_grid, columns, mu0, alpha=None if phases is None else phases.alpha,
@@ -261,9 +297,10 @@ def solve_disk_point(response, facet_grid, mu0, S, *, F_int=0.0, rerad=True, bac
     heating_fixed = spread_over_columns(columns, beam.heating)
     heating_fixed[-1] += F_int * columns.cos_theta
 
-    # temperatures, together with the light that the facets exchange
+    # temperatures, together with the light and the heat that the facets exchange
     pool = build_pool(response, columns, beam, F_int)
-    T_lay, newton_residual, n_pool_iterations, pool_change = solve_temperatures(response, columns, pool, heating_fixed, mu0)
+    T_lay, newton_residual, n_pool_iterations, pool_change = solve_temperatures(response, columns, pool, heating_fixed, mu0,
+                                                                               lateral_conductance)
 
     # what leaves the top of each column: its own emission, the beam's scattered light and the pool's
     B = planck.calculate_planck(response.lam, T_lay)

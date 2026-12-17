@@ -19,7 +19,9 @@ PARAMS = dict(                # units and meaning beside each
     k_cond=1e-3,              # [W m^-1 K^-1]
     T_int=0.0,                # [K]
 
-    rms=30.0,                 # one-directional RMS slope [deg]; 0 = smooth sphere
+    roughness_rms=30.0,       # one-directional RMS slope [deg]; 0 = smooth sphere
+    roughness_length=0.01,    # [m] distance between the crests of the roughness, over which facets conduct heat to each other;
+                              # None: facets too large for that, no heat moves sideways
     rerad=True,               # radiative exchange between facets
     lit_sky_fractions="auto", # True: the lit and the shaded parts of a facet see their own shares of the sky; False: by tilt only;
                               # "auto": True for the phase curve, False for the eclipse spectrum
@@ -61,7 +63,8 @@ PARAMS = dict(                # units and meaning beside each
     sinter_test="column",     # what must exceed sinter_T: as melt_test
     sinter_optics_file=None,  # optics table of the rock, as optics_file
     sinter_k_cond=2.0,        # [W m^-1 K^-1] conductivity of the rock
-    sinter_rms=None,          # [deg] roughness of the rock, which holds no facet temperatures below about a cm; None = rms
+    sinter_roughness_rms=None,     # [deg] roughness of the rock; None = roughness_rms
+    sinter_roughness_length=None,  # [m] distance between the crests of that roughness; None = roughness_length
 
     facet_mean="area",        # how the facets of a disk point are averaged into the profile that sinter_T and melt_T test:
                               # "area": by their true area; "visible": by what the star sees of each, so that star-facing
@@ -81,7 +84,7 @@ PARAMS = dict(                # units and meaning beside each
 
 # what each number must satisfy, as (lowest, lowest allowed itself, highest, highest allowed itself); None: no bound
 BOUNDS = dict(Rstar=(0, False, None, False), Rp=(0, False, None, False), a=(0, False, None, False),
-              k_cond=(0, True, None, False), T_int=(0, True, None, False), rms=(0, True, 90, False),
+              k_cond=(0, True, None, False), T_int=(0, True, None, False), roughness_rms=(0, True, 90, False),
               stellar_flux_scale=(0, False, None, False), lam_min=(0, False, None, False), lam_max=(0, False, None, False),
               n_lam=(1, True, None, False), dz_top_frac=(0, False, None, False), n_mu=(1, True, None, False),
               n_theta=(1, True, None, False), n_phi=(1, True, None, False), porosity=(0, True, 1, True),
@@ -89,8 +92,11 @@ BOUNDS = dict(Rstar=(0, False, None, False), Rp=(0, False, None, False), a=(0, F
               grain_n=(1, False, None, False), sinter_k_cond=(0, True, None, False))
 OPTIONAL_BOUNDS = dict(z_max_mult=(0, False, None, False), n_layers=(1, True, None, False), n_threads=(1, True, None, False),
                        melt_T=(0, False, None, False), grain_size=(0, False, None, False), sinter_T=(0, False, None, False),
-                       sinter_rms=(0, True, 90, False))
+                       sinter_roughness_rms=(0, True, 90, False), roughness_length=(0, False, None, False),
+                       sinter_roughness_length=(0, False, None, False))
 
+
+RENAMED = dict(rms="roughness_rms", sinter_rms="sinter_roughness_rms")     # old names of parameters, for the error message
 
 TABLE_PROPERTIES = ("porosity", "grain_size")     # parameters that "file" takes from the optics table
 
@@ -114,7 +120,8 @@ def pick_light_options(params):
             raise ValueError(f"{name} must be True, False or 'auto', not {params[name]!r}")
 
     # a smooth surface has no facets to tell apart; the sintered rock may be rough where the regolith is not
-    rough = params["rms"] > 0 or (params["sinter_T"] is not None and list_sintered_parameters(params)["rms"] > 0)
+    rough = params["roughness_rms"] > 0 or (params["sinter_T"] is not None
+                                             and list_sintered_parameters(params)["roughness_rms"] > 0)
     eclipse = tuple(params[name] is True for name in ("lit_sky_fractions", "soft_shadows"))
     phase = tuple(params[name] is not False for name in ("lit_sky_fractions", "soft_shadows"))
 
@@ -127,9 +134,11 @@ def list_sintered_parameters(params):
     shadow-hiding surge, which needs a loose powder, and no weathering beyond what its optics table holds
     """
 
-    return dict(params, optics_file=params["sinter_optics_file"], k_cond=params["sinter_k_cond"],
-                rms=params["rms"] if params["sinter_rms"] is None else params["sinter_rms"], shoe_B0=0.0, weathering_fraction=0.0,
-                sinter_T=None)
+    roughness = {name: params[name] if params["sinter_" + name] is None else params["sinter_" + name]
+                 for name in ("roughness_rms", "roughness_length")}
+
+    return dict(params, optics_file=params["sinter_optics_file"], k_cond=params["sinter_k_cond"], **roughness,
+                shoe_B0=0.0, weathering_fraction=0.0, sinter_T=None)
 
 
 def list_blackbody_parameters(params):
@@ -139,7 +148,7 @@ def list_blackbody_parameters(params):
     conductivity; the star, the planet, T_int, the grids of wavelength and disk and the lighting stay as they are
     """
 
-    return dict(params, optics_file=None, rms=0.0, phase_b=0.0, shoe_B0=0.0, cboe_B0=0.0, weathering_fraction=0.0, sinter_T=None,
+    return dict(params, optics_file=None, roughness_rms=0.0, phase_b=0.0, shoe_B0=0.0, cboe_B0=0.0, weathering_fraction=0.0, sinter_T=None,
                 melt_T=None, exact_angles=False, n_layers=1, dz_top_frac=BLACKBODY_DEPTH, z_max_mult=BLACKBODY_DEPTH,
                 porosity=PARAMS["porosity"], grain_size=None)
 
@@ -149,7 +158,8 @@ def check_parameter_names(params):
 
     unknown = sorted(set(params) - set(PARAMS))
     if unknown:
-        raise ValueError(f"unknown parameter(s): {', '.join(unknown)}; see soileh.PARAMS for the valid names")
+        names = [f"{name} (now {RENAMED[name]})" if name in RENAMED else name for name in unknown]
+        raise ValueError(f"unknown parameter(s): {', '.join(names)}; see soileh.PARAMS for the valid names")
 
 
 def check_bounds(params, name):

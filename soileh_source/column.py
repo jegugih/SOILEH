@@ -529,16 +529,24 @@ class RegolithResponse:
 
         return heating.sum(axis=0).T, derivative
 
-    def solve_temperature(self, heating, T_guess, *, return_residual=False):
+    def solve_temperature(self, heating, T_guess, *, lateral_conductance=None, mean_heating=None, return_residual=False):
         """
         solves radiative heating(T) + heating + K_cond T = 0 for every column at once with Newton's method
         heating: from the starlight, other facets and the interior [W m^-2], (i, n); T_guess [K], (i, n)
-        return_residual: also returns the largest residual left in any column, relative to the column's total heating
+        lateral_conductance: of each layer to the mean column (lateral.py) [W m^-2 K^-1], (i): each layer also loses that
+        times its T, and heating includes what the mean column sends back
+        mean_heating: with it, what the columns are heated with from outside, on average [W m^-2]; what neighbors exchange
+        can exceed that by orders of magnitude, so a residual is measured against it where a column's heating is larger
+        return_residual: also returns the largest residual left in any column, relative to the column's heating
         """
 
+        conduction = self.K_cond if lateral_conductance is None else self.K_cond - np.diag(lateral_conductance)
         T_lay, total_heating = T_guess.copy(), heating.sum(axis=0)
         n_broken, max_residual = np.count_nonzero(~np.isfinite(total_heating)), 0.0
         relative_residual = np.zeros(total_heating.size)                 # of each column, as it stood when the column was left
+
+        # what a residual is measured against, in each column
+        heating_scale = total_heating if mean_heating is None else np.minimum(total_heating, mean_heating)
 
         # an unheated column has no equilibrium above the table's floor, so it keeps its guess
         active = np.flatnonzero(total_heating > 0)
@@ -547,26 +555,26 @@ class RegolithResponse:
 
             # drop the columns that have converged
             radiative, derivative = self.interpolate_heating(T_lay[:, active])
-            residual = radiative + heating[:, active] + self.K_cond @ T_lay[:, active]
+            residual = radiative + heating[:, active] + conduction @ T_lay[:, active]
             largest = np.max(np.abs(residual), axis=0)
             broken = ~np.isfinite(largest)
-            unconverged = ~(largest < NEWTON_TOLERANCE * total_heating[active]) & ~broken
+            unconverged = ~(largest < NEWTON_TOLERANCE * heating_scale[active]) & ~broken
             n_broken += np.count_nonzero(broken)
-            relative_residual[active] = np.where(broken, 0.0, largest / total_heating[active])
+            relative_residual[active] = np.where(broken, 0.0, largest / heating_scale[active])
             max_residual = float(relative_residual.max(initial=0.0))
             if not unconverged.any():
                 break
             active, residual = active[unconverged], residual[:, unconverged]
 
             # take one limited step in the others
-            jacobian = derivative[:, unconverged].transpose(1, 2, 0) + self.K_cond             # (n, i, j)
+            jacobian = derivative[:, unconverged].transpose(1, 2, 0) + conduction              # (n, i, j)
             step = np.linalg.solve(jacobian, -residual.T[:, :, None])[:, :, 0].T
             max_step = MAX_NEWTON_STEP * T_lay[:, active]
             T_lay[:, active] += np.clip(step, -max_step, max_step)
 
         else:
             warnings.warn(f"Newton not converged in {active.size} column(s) (max|res|/F = "
-                          f"{np.max(np.abs(residual) / total_heating[active]):.2e})", ConvergenceWarning)
+                          f"{np.max(np.abs(residual) / heating_scale[active]):.2e})", ConvergenceWarning)
 
         # a residual that is not a number passes no test, so its columns are given up and reported
         if n_broken:
@@ -578,6 +586,22 @@ class RegolithResponse:
                           f"{self.T_table[0]:.0f}-{self.T_table[-1]:.0f} K", ConvergenceWarning)
 
         return (T_lay, max_residual) if return_residual else T_lay
+
+    def calculate_mean_slope(self, T_lay, lateral_conductance, share):
+        """
+        returns how the mean over the columns of their solved temperatures follows the mean column, dT_i / dT_mean,j (i, j)
+        T_lay: temperatures to take the derivative at (i, n); share: weight of each column in the mean (n)
+        """
+
+        conduction = self.K_cond - np.diag(lateral_conductance)
+        slope = np.zeros((self.n_layers, self.n_layers))
+
+        # one column at a time, so that only one matrix is held
+        for column, weight in enumerate(share):
+            derivative = self.interpolate_heating(T_lay[:, [column]])[1][:, 0].T
+            slope -= weight * np.linalg.inv(derivative + conduction)
+
+        return slope * lateral_conductance
 
     # ------------------------------------------------------------ what the observer sees
     def calculate_emergent_intensity(self, cos_incidence, S, B, B_eq, E_thermal, E_stellar, backscatter=None):

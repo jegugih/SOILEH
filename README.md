@@ -13,7 +13,7 @@ The model combines:
 - partial sintering and melting of the surface near the sub-stellar point. 
  
 
-SOILEH is primarily a radiative transfer code. It models each disk point as a distribution of surface facets. Each facet has a semi-transparent subsurface column that the stellar light penetrates with corresponding incident angle and is then absorbed or scattered; each layer emits thermally and exchanges heat with neighboring layers via conduction. Facets at a disk point are then radiatively coupled through a shared pool, which collects the fluxes that leave each column but are intercepted by other facets. The pool is then redistributed based on each facet's tilt and how much of its own sky is blocked. SOILEH solves for a temperature structure in equilibrium and then computes the emergent flux for an observer at a given phase. 
+SOILEH is primarily a radiative transfer code. It models each disk point as a distribution of surface facets. Each facet has a semi-transparent subsurface column that the stellar light penetrates with corresponding incident angle and is then absorbed or scattered; each layer emits thermally and exchanges heat with neighboring layers via conduction. Facets at a disk point are then radiatively coupled through a shared pool, which collects the fluxes that leave each column but are intercepted by other facets. The pool is then redistributed based on each facet's tilt and how much of its own sky is blocked. Facets also conduct heat to each other through the ground below them. SOILEH solves for a temperature structure in equilibrium and then computes the emergent flux for an observer at a given phase. 
 
 SOILEH exists to identify which effects matter in interpreting rocky exoplanets' thermal emission and reflection in secondary eclipse and phase curve observations with JWST. So not every modeled effect may be important (in fact, most aren't). In the future, the code will also be adapted to make predictions for HWO and ELT.
 
@@ -68,7 +68,7 @@ params = dict(
     stellar_file="example_star.txt",
     optics_file="example_optics.txt",
     Rstar=0.4, Rp=1.2, a=0.025,
-    rms=20.0, k_cond=1e-3,
+    roughness_rms=20.0, k_cond=1e-3,
     n_lam=400, n_threads=1,
     n_layers=None, z_max_mult=None,
 )
@@ -150,7 +150,8 @@ Start with a copy of [`soileh.PARAMS`](soileh_source/parameters.py), which conta
 |---|---|
 | `Rstar`, `Rp`, `a` | Stellar radius in solar radii, planet radius in Earth radii, orbital distance in AU |
 | `k_cond`, `T_int` | Thermal conductivity in W m⁻¹ K⁻¹ and internal effective temperature in K |
-| `rms` | One-directional RMS slope in degrees. Zero gives a smooth sphere |
+| `roughness_rms` | One-directional RMS slope in degrees. Zero gives a smooth sphere |
+| `roughness_length` | Distance between the crests of the roughness in m (default: 0.01). Facets conduct heat to each other over it, which evens out their temperatures: strongly in solid rock, hardly in powder. `roughness_rms` should be the slope at about this distance. Set `None` for facets that exchange no heat by conduction |
 | `rerad` | Allow radiative exchange between facets     |
 | `exact_angles` | Use the angular solution for isotropic scattering. The default uses two streams |
 | `lam_min`, `lam_max`, `n_lam` | Logarithmic wavelength grid, by default 1,600 bins from 0.2 to 200 µm |
@@ -198,7 +199,7 @@ These tables cover 0.21–55.6 µm, and SOILEH holds the end values beyond them 
 
 ### Sintering
 
-SOILEH allows for welding the regolith into rock where it is hot enough. Set `sinter_T` in K to specify the threshold temperature (default `None` which turns sintering off). Disk points whose mean column exceeds this temperature are solved again with separate optical properties, conductivity, and roughness. Set them by `sinter_optics_file` (same format as the regolith's), `sinter_k_cond` (default: 2 W m⁻¹ K⁻¹), and `sinter_rms` (default: the regolith's `rms`). By default the hottest layer in the column sets the threshold. Use `sinter_test="surface"` to check the top layer only. The rock has no shadow-hiding surge. 
+SOILEH allows for welding the regolith into rock where it is hot enough. Set `sinter_T` in K to specify the threshold temperature (default `None` which turns sintering off). Disk points whose mean column exceeds this temperature are solved again with separate optical properties, conductivity, and roughness. Set them by `sinter_optics_file` (same format as the regolith's), `sinter_k_cond` (default: 2 W m⁻¹ K⁻¹), `sinter_roughness_rms`, and `sinter_roughness_length` (default: the regolith's values). By default the hottest layer in the column sets the threshold. Use `sinter_test="surface"` to check the top layer only. The rock has no shadow-hiding surge. 
 
 ### Melt
 
@@ -221,4 +222,4 @@ Similar to sintering, SOILEH allows for melting the surface where it is hot enou
 
 Set `out_prefix` to a non-empty string (e.g. `run`) to save files. The [writer](soileh_source/write.py) records parameters and input hashes in `run_metadata.json`, temperature profiles in `run_Tprofiles.txt` and column data in `run_columns.npz`. Depending on the requested calculations, it also writes `run_spectrum.txt`, `run_albedo.txt`, `run_phase_curve.txt` and layer contributions in `run_contributions.npz` (`return_contributions=True`).
 
-For scientific use, make sure to perform a sensitivity test to e.g. wavelength coverage, vertical resolution, disk sampling, and facet sampling to make sure enough points are used. Note that each facet has a steady-state, one-dimensional subsurface column that are coupled radiatively at the top only. The model omits lateral conduction, time-dependent heating, and (very thin) atmospheric transport. See [known_issues](docs/KNOWN_ISSUES.md) for details. Use at your own risk.
+For scientific use, make sure to perform a sensitivity test to e.g. wavelength coverage, vertical resolution, disk sampling, and facet sampling to make sure enough points are used. Note that each facet has a steady-state, one-dimensional subsurface column. The columns of a disk point are coupled radiatively at the top, and by conduction through their mean column only. The model omits heat transport between disk points, time-dependent heating, and (very thin) atmospheric transport. See [known_issues](docs/KNOWN_ISSUES.md) for details. Use at your own risk.
