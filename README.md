@@ -9,8 +9,9 @@ The model combines:
 - sub-surface temperature gradients with internal heating and vertical thermal conductivity;
 - thermal beaming due to surface roughness and mutual heating/shadowing;
 - lateral thermal conduction between facets;
+- soft-shadowing of facets and hyper illumination past the terminator due to finite star size;
 - initial single-scattering reflection (e.g. opposition effects);
-- space weathering with iron or graphite;
+- space weathering with iron or graphite (or your own choice of weathering agent);
 - partial sintering and melting of the surface near the sub-stellar point. 
  
 
