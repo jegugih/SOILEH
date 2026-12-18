@@ -2,7 +2,7 @@
 
 ## About
 
-SOILEH is a 1.5D radiative-conductive equilibrium code that predicts the thermal emission and reflected light of a bare, tidally-locked rocky exoplanet. It computes a secondary-eclipse spectrum, a phase curve, or both, and reports the thermal and reflected contributions separately.
+SOILEH is a 2.5D radiative-conductive equilibrium code that predicts the thermal emission and reflected light of a bare, tidally-locked rocky exoplanet. It computes a secondary-eclipse spectrum, a phase curve, or both, and reports the thermal and reflected contributions separately.
 
 The model combines:
 
