@@ -21,8 +21,12 @@ The shadow-hiding surge is normalized (`shoe_conserve = True`, the default) and 
 
 Near full phase, `lit_sky_fractions = True` (the default) makes a rough planet slightly too faint: 0.4–0.6% at an RMS slope of 30° and 0.9–1.9% at 50°, at zero phase against ray-traced terrain of black facets. With `False` that flux is within 0.2%, but the phase curve falls too slowly and the light sent to all directions is up to 14% too much.
 
+`A_g` is the day side as it is solved, seen at zero phase from the star's center. With `soft_shadows` the stellar disk lights it, with its penumbra, so it is not quite the geometric albedo under a point star: 0.1% lower for a smooth surface and 0.8% for an RMS slope of 30°, for a star 4.3° in radius, and more for closer orbits. Run with `soft_shadows = False` for the point star's.
+
 ## Sintering and melt
 
+- **With internal heat, tested where the starlight is absorbed.** With `T_int` > 0, the column warms toward its bottom by as much as its depth lets it, and that depth is a choice of the grid. So `sinter_test` or `melt_test` = `"column"` then looks down to the depth where a vertical beam of starlight has given up 99% of its heat (`z_tested` in the diagnostics), with the temperature at that depth interpolated; without internal heat it looks at the whole column, as before. A column that is hotter than the threshold only below `z_tested` is warned about and reported (`z_hot`, the shallowest depth above it under the star, and the hottest temperature of the whole column), but not counted. A column too shallow to hold that 99% above its bottom layer gives a warning: raise `z_max_mult`. Melt beneath a solid crust is not modeled.
+- **Past the terminator.** A cap that reaches the terminator goes on into the twilight zone and the night side, wherever those exceed the threshold by the same test; the metadata lists their surfaces (`past_terminator`). The melt there mirrors a point star, as on the day side, so it emits the internal heat alone, and it replaces the surface past the terminator only with internal heat (`T_int` > 0). With `facet_mean = "visible"`, those points are tested by the mean by area, since the star sees none of their facets, and a warning says so.
 - **Tested on the mean of the facets.** A disk point sinters or melts only when the *mean* temperature profile averaged over facets exceeds the threshold. Facets hotter than the mean can exceed it at disk points that stay un-sintered/un-molten.
 - **Surfaces are not mixed** within a disk point: one material per ring of the disk. You could in theory have a sintered layer below an unsintered layer, and this code doesn't do that.
 - **The melt is flat (no roughness), opaque and isothermal.** It mirrors a point star: the glint is on or off, with no finite stellar disk and no roughness. 
@@ -57,12 +61,21 @@ Near full phase, `lit_sky_fractions = True` (the default) makes a rough planet s
 ## Numerical issues
 
 - **Thin crescents.** The cut of the observer's horizon through the disk is integrated exactly, and a crescent that holds
-  fewer than three of the `n_mu` rings gets five of its own. With `n_mu = 7` the phase curve is within 0.04% of a fine
-  disk up to 120° and within 0.6% beyond in thermal light. Reflected light of a rough surface under a point star is off
-  by up to 2.6% at 160–175° (0.7% under the stellar disk). Where melt reaches the terminator, a thin crescent keeps the
-  disk's rings, and where the horizon leaves one or two rings of a sintered or molten cap in sight, those carry it alone.
-  A thin crescent that shares the rings of a thicker one differs from the same angle asked for alone by up to 0.2% in
-  thermal light (4% in the reflected light of a rough surface under a point star).
+  fewer than three of the `n_mu` rings gets five of its own. For basalt powder against 192 rings, `n_mu = 7` was within
+  0.04% of a fine disk up to 120° and within 0.6% beyond in thermal light, and the reflected light of a rough surface
+  under a point star was off by up to 2.6% at 160–175° (0.7% under the stellar disk), before the rings at the horizon
+  below. A thin crescent that shares the rings of a thicker one differs from the same angle asked for alone by up to
+  0.2% in thermal light (4% in the reflected light of a rough surface under a point star).
+- **Rings at the horizon.** Past a quarter phase, the polynomials that carry the rings' light across the disk reached
+  past the rings in sight, and the phase curve stepped by up to 1.3% wherever the horizon crossed a ring. So each phase
+  angle past 90°, other than the thin crescents and 180°, gets one more ring, solved just inside the horizon, which ends
+  the polynomials there; the disk's ring next below fades out as it nears it. On a synthetic planet near 950 K with
+  `n_mu = 7`, against 64 rings, the kinks are 20 to 45 times smaller for a smooth surface and 2 to 11 times for an RMS
+  slope of 30°, at 2 and 15 µm, and the flux is about as close to a fine disk as before: within 1.0% up to 150° and
+  3.5% at 151–170° (0.9% and 3.0% before). The kinks that remain are next to 162°, where a crescent gets rings of its
+  own. Each such angle costs one more solve, a third more time for 13 angles from 0 to 180°. A sintered or molten cap
+  that the horizon cuts is carried by its rings in sight and its ring at the horizon, and by that ring alone when none
+  is in sight; where melt reaches the terminator, a thin crescent keeps the disk's rings and its ring at the horizon.
 - **Stellar disk and twilight zone.** With `soft_shadows`, the star is 2 × 3 sources and the twilight zone past the
   terminator is 4 rings, whatever `n_mu` is. For a star of angular radius 11° and a smooth surface, the thermal light
   against 16 × 24 sources and 24 rings is within 0.1% up to a phase angle of 90°, −0.7% at 150°, −1% at 170° and +5% at
@@ -70,4 +83,7 @@ Near full phase, `lit_sky_fractions = True` (the default) makes a rough planet s
   2.5% too faint at 170°. The numbers are `N_DISK_RADII` and `N_DISK_ANGLES` in `stellar_disk.py` and
   `N_TWILIGHT_RINGS` in `disk.py`, not parameters.
 - **Memory.** A column response keeps two arrays of 8 `n_lam` `n_layers`² bytes. Building it takes 5.9 GiB for 1,600
-  wavelengths and 320 layers, and 0.7 GiB for 80 layers, with either solver.
+  wavelengths and 320 layers, and 0.7 GiB for 80 layers, with either solver. Each disk point being solved holds about
+  0.7 GB more for a moment (1,600 wavelengths, 80 layers, 8 × 8 facets), so `n_threads` points at once hold that many
+  times as much. After each point the memory that the C allocator kept is handed back to the system (macOS and Linux),
+  which took a run on one thread from 5.8 to 2.4 GB.

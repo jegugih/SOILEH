@@ -94,7 +94,8 @@ def calculate_effective_f(F_thermal_bol, A_B, starlight_caught, system):
 
 def calculate_albedos(disk, F_reflected, system, dlam):
     """
-    returns the albedos as a dict, the first three per wavelength: A_g geometric (zero phase, with the melt's glint),
+    returns the albedos as a dict, the first three per wavelength: A_g geometric (zero phase, with the melt's glint; the
+    day side as it is solved, under a stellar disk with soft_shadows, seen from the star's center),
     A_s spherical, A_obs = F_reflected / S at the observer's phase angle, and A_B Bond
     """
 
@@ -147,7 +148,8 @@ def summarize_eclipse(params, response, disk, system, seen):
                    Tb_thermal=planck.calculate_brightness_temperature(lam, F_thermal / np.pi),
                    beaming_thermal=np.sum(F_thermal * dlam) / (2.0 / 3.0 * system.S_bol + system.F_int),
                    beaming=np.sum(F_planet * dlam) / (2.0 / 3.0 * system.S_bol + system.F_int),
-                   **{name: seen[name] for name in ("night_side", "night_point", "crescent_mu", "crescent_points")}, contributions=None)
+                   **{name: seen[name] for name in ("night_side", "night_point", "crescent_mu", "crescent_points")},
+                   horizon_points=[point for point in [seen.get("horizon_points")] if point is not None], contributions=None)
     if params["return_contributions"]:
         summary["contributions"] = contribution.calculate_disk_contributions(disk, response.z_int, seen)
     summary.update(calculate_albedos(disk, F_reflected, system, dlam))

@@ -84,6 +84,22 @@ def calculate_ring_visibility(mu0, alpha):
     return 2 * (mu0 * np.cos(alpha) * psi_max + np.sqrt(1 - mu0**2) * np.sin(alpha) * np.sin(psi_max))
 
 
+def calculate_ring_node_visibility(mu0, alpha):
+    """
+    returns calculate_ring_visibility summed on the nodes of make_ring_nodes, (a, k): what a ring of unit intensity sends
+    in the sums of the disk points, so that a ring's flux over it stays a mean intensity even where the horizon leaves
+    a sliver of the ring, which the closed form gives as a difference of nearly equal terms
+    """
+
+    mu0, alpha = np.atleast_1d(np.asarray(mu0, dtype=float)), np.atleast_1d(np.asarray(alpha, dtype=float))
+    seen = np.zeros((alpha.size, mu0.size))
+    for k, ring_mu0 in enumerate(mu0):
+        mu, _, weight = make_ring_nodes(ring_mu0, alpha)
+        seen[:, k] = np.sum(weight * mu, axis=1)
+
+    return seen
+
+
 def make_ring_nodes(mu0, alpha):
     """
     returns mu, Delta [rad] and the weights of Gauss nodes on the part of the ring at mu0 that the observer sees, for each
@@ -127,7 +143,24 @@ def build_point_views(facet_grid, columns, mu0, *, looks_from_star, alpha=None):
 
 
 # ---------------------------------------------------------------- weights of the columns toward observers
+VIEW_BLOCK = 8                  # observer angles whose view weights are built at once: the arrays in between grow with it
+
+
 def build_view_weights(facet_grid, columns, mu, Delta, view_weight):
+    """
+    returns the weights (a, n, e) that turn the columns' intensities at the exit nodes into the flux toward observers,
+    as build_block_weights, VIEW_BLOCK phase angles at a time, each of which is independent of the others
+    """
+
+    blocks = range(0, mu.shape[0], VIEW_BLOCK)
+    if len(blocks) == 1:
+        return build_block_weights(facet_grid, columns, mu, Delta, view_weight)
+
+    return np.concatenate([build_block_weights(facet_grid, columns, *(array[start:start + VIEW_BLOCK] for array in (mu, Delta, view_weight)))
+                           for start in blocks])
+
+
+def build_block_weights(facet_grid, columns, mu, Delta, view_weight):
     """
     returns the weights (a, n, e) that turn the columns' intensities at the exit nodes into the flux toward observers at
     zenith cosines mu and azimuths Delta [rad] from the star's, sum over m of view_weight I mu, all (a, m)

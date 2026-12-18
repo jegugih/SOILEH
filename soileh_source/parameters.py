@@ -71,7 +71,8 @@ PARAMS = dict(                # units and meaning beside each
                               # facets count most
 
     melt_T=None,              # [K] solidus; disk points whose regolith exceeds it become melt or glass; None = off
-    melt_test="column",       # what must exceed melt_T: "column" (hottest layer) or "surface" (top layer), facet-mean profile
+    melt_test="column",       # what must exceed melt_T: "column" (hottest layer; with T_int > 0 down to where the starlight
+                              # is absorbed, sinter_melt.TESTED_STARLIGHT) or "surface" (top layer), facet-mean profile
     melt_replace=True,        # False = report the melt fractions only
     melt_n=1.6,               # refractive index of the melt or glass (Fresnel reflection and emissivity)
 

@@ -27,11 +27,19 @@ from soileh_source.observer import (EXIT_PANEL_EDGES, N_EXIT_NODES, N_RING_NODES
 
 # results of calculate_phase_curve whose first axis is the phase angle
 BY_PHASE_ANGLE = ("phase_angle", "Fp", "Fp_thermal", "Fp_reflected", "flux_ratio", "flux_ratio_thermal", "flux_ratio_reflected",
-                  "glint", "ring_weights", "crescent_weights", "ring_thermal", "night_thermal")
+                  "glint", "ring_weights", "crescent_weights", "ring_thermal", "night_thermal", "horizon_mu", "horizon_points",
+                  "horizon_weights")
 
 # weights of the rings toward a phase angle
 N_WEIGHT_NODES = 64             # least number of Gauss nodes on each part of a zone of the disk
 N_LOCAL_RINGS = 7               # rings that carry the intensity from node to node where the observer sees a zone in part
+HORIZON_MARGIN = 1e-9           # in mu0; a ring closer than this below the horizon counts as hidden, whatever rounding does
+
+# past a quarter phase, a ring solved at the horizon ends the polynomials there, so that they need not reach past the
+# rings in sight, which would make the phase curve step wherever the horizon crosses a ring
+HORIZON_OFFSET = 1e-4           # relative: the ring sits at mu0 = (1 - HORIZON_OFFSET) sin(alpha), where a sliver of it is seen
+HORIZON_FADE = (0.1, 0.5)       # the disk's ring next below fades out between these distances from it, in the spacing of
+                                # the disk's rings there, so that no two rings crowd the polynomials and nothing steps
 
 # a crescent thinner than the disk nodes resolve gets rings of its own
 N_RINGS_SEEN_MIN = 3            # rings that a crescent must hold to do without
@@ -51,6 +59,14 @@ class PhaseGeometry:
 
     alpha: np.ndarray
     averages: Optional[tuple]
+
+
+def pick_phase_geometry(phases, index):
+    """ returns a PhaseGeometry of one of the phase angles of phases, as a ring at the horizon is seen from """
+
+    averages = None if phases.averages is None else tuple(average[index:index + 1] for average in phases.averages)
+
+    return PhaseGeometry(alpha=phases.alpha[index:index + 1], averages=averages)
 
 
 def prepare_phases(params, lam, backscatter, alpha_eclipse, theta_star):
@@ -80,7 +96,12 @@ def prepare_phases(params, lam, backscatter, alpha_eclipse, theta_star):
 
 # ---------------------------------------------------------------- one ring of constant mu0
 def pick_ring_flux(point):
-    """ returns the thermal and the reflected flux of a ring of regolith toward each phase angle, (a, l) each, as its point kept it """
+    """
+    returns the thermal and the reflected flux of a ring toward each phase angle, (a, l) each, as its point kept it: one
+    row for each angle of prepare_phases, the eclipse's first with return_eclipse, then the phase curve's, so that
+    out["phase_curve"]'s rows are these less the first with return_eclipse, and all of them without; a ring at the
+    horizon (solve_horizon_rings) has one row, toward its own angle
+    """
 
     if "ring_flux" not in point:
         raise ValueError("the disk points were solved without the phase angles; pass seen_at_phases=True to disk.solve_disk")
@@ -118,6 +139,16 @@ def calculate_night_flux(response, exit_response, facet_grid, night_point, alpha
                                      night_point["U_pool_thermal"]))
 
 
+def calculate_melt_night_flux(night_point, alpha, n, lam, *, n_mu, night_edge=0.0):
+    """ returns the thermal flux toward the observer of a night side of melt, (a, l), on n_mu Gauss rings in mu0 < -night_edge """
+
+    node, node_weight = grids.make_gauss_nodes(n_mu)
+
+    return sum((1.0 - night_edge) * weight * calculate_melt_ring_flux(night_point, -(night_edge + (1.0 - night_edge) * node_mu),
+                                                                      alpha, n, lam)
+               for node_mu, weight in zip(node, node_weight))
+
+
 # ---------------------------------------------------------------- weights of the rings
 def evaluate_lagrange_basis(nodes, points):
     """ returns the polynomials that are 1 at one of nodes and 0 at the others, at points, (points, nodes) """
@@ -150,23 +181,28 @@ def evaluate_local_basis(nodes, points, n_local):
     return basis
 
 
-def calculate_ring_weights(mu, mu_weight, mu_edges, alpha):
+def calculate_ring_weights(mu, mu_weight, mu_edges, alpha, horizon_mu=None):
     """
     returns the weights (a, k) that sum the fluxes of the rings at the disk nodes mu (k) into the flux of the day side
-    toward each phase angle alpha [rad] (a)
+    toward each phase angle alpha [rad] (a); with horizon_mu, also those (a) of the ring at the horizon of each angle
     the observer's horizon cuts the rings at mu0 < sin(alpha), and past a quarter phase it hides those above, so the flux
     of a ring is not smooth in mu0 and the nodes' own weights mu_weight misjudge it, a thin crescent most of all
-    the flux of a ring over observer.calculate_ring_visibility, what a smooth sphere of unit intensity shows of it, is
-    smooth: polynomials carry that ratio from node to node, and the visibility is integrated as it is
+    the flux of a ring over what a smooth sphere of unit intensity shows of it, the mean intensity seen, is smooth:
+    polynomials carry it from node to node, and the visibility (observer.calculate_ring_visibility) is integrated as it
+    is; the ring's own flux is summed on the ring's nodes, and so is what it is divided by
+    (observer.calculate_ring_node_visibility)
     mu_edges: the mu0 that bound the zones of the disk, each with its own nodes; a zone that the horizon doesn't reach
     keeps mu_weight
+    horizon_mu: the mu0 of a ring just inside the horizon for each angle (a), nan for none (place_horizon_rings); the
+    polynomials of the zone that the horizon cuts end at it, and the disk's ring next below fades out as it nears it
+    (HORIZON_FADE, a smoothstep): the weights are those with it times its share, plus those without it times the rest
     """
 
-    weights = np.zeros((alpha.size, mu.size))
+    weights, horizon_weights = np.zeros((alpha.size, mu.size)), np.zeros(alpha.size)
     horizon = np.sin(alpha)
     for lower, upper in zip(mu_edges[:-1], mu_edges[1:]):
         zone = np.flatnonzero((mu > lower) & (mu < upper))
-        seen = observer.calculate_ring_visibility(mu[zone], alpha)
+        seen = observer.calculate_ring_node_visibility(mu[zone], alpha)
         node, node_weight = grids.make_gauss_nodes(max(N_WEIGHT_NODES, 2 * zone.size))
         for index in range(alpha.size):
             past_quarter = alpha[index] > np.pi / 2
@@ -176,30 +212,119 @@ def calculate_ring_weights(mu, mu_weight, mu_edges, alpha):
                 weights[index, zone] = mu_weight[zone]
                 continue
 
-            # the rings that the observer sees any of, up to top
+            # the rings that the observer sees any of, up to top; past a quarter phase, a ring at the horizon is hidden,
+            # so that phase angles that differ by rounding, as 1/12 and 11/12 of an orbit, see the same rings
             top = min(upper, horizon[index]) if past_quarter else upper
-            inside = (mu[zone] < top) & (seen[index] > 0)
-            if not inside.any():
+            limit = top - HORIZON_MARGIN if past_quarter and top == horizon[index] else top
+            inside = (mu[zone] < limit) & (seen[index] > 0)
+
+            # the ring at the horizon, if this zone holds it, and the share of the disk's ring next below it
+            ring_mu = np.nan if horizon_mu is None else horizon_mu[index]
+            has_horizon = bool(past_quarter and lower < ring_mu < upper)
+            if has_horizon:
+                inside &= mu[zone] < ring_mu
+            if not (inside.any() or has_horizon):
                 continue
+            share = 1.0
+            if has_horizon and inside.any():
+                in_sight = mu[zone][inside]
+                spacing = in_sight[-1] - (in_sight[-2] if in_sight.size > 1 else lower)
+                ramp = np.clip(((ring_mu - in_sight[-1]) / spacing - HORIZON_FADE[0]) / (HORIZON_FADE[1] - HORIZON_FADE[0]), 0, 1)
+                share = float(ramp * ramp * (3 - 2 * ramp))             # smooth at both ends, so the curve doesn't kink there
+            nodes = np.r_[mu[zone][inside], ring_mu] if has_horizon else mu[zone][inside]
 
             # the visibility times each polynomial, integrated over the parts of the zone on either side of the horizon;
             # below it the visibility ends as the distance to the horizon to the power 3/2, which the square of the
             # node's distance turns into a polynomial
             parts = np.unique(np.clip([lower, horizon[index], top], lower, top))
-            for part_lower, part_upper in zip(parts[:-1], parts[1:]):
-                width = part_upper - part_lower
-                points, point_weight = part_lower + width * node, width * node_weight
-                if part_upper == horizon[index]:
-                    points, point_weight = part_upper - width * (1 - node)**2, width * 2 * (1 - node) * node_weight
-                visibility = observer.calculate_ring_visibility(points, alpha[index:index + 1])[0]
-                if past_quarter:
-                    basis = evaluate_local_basis(mu[zone][inside], points, N_LOCAL_RINGS)
-                else:
-                    basis = evaluate_lagrange_basis(mu[zone][inside], points)
-                weights[index, zone[inside]] += (point_weight * visibility) @ basis
-            weights[index, zone[inside]] /= seen[index, inside]
 
-    return weights
+            def integrate(nodes):
+                """ returns the visibility times the polynomial of each node, integrated over the zone in sight """
+                weight_nodes = np.zeros(nodes.size)
+                for part_lower, part_upper in zip(parts[:-1], parts[1:]):
+                    width = part_upper - part_lower
+                    points, point_weight = part_lower + width * node, width * node_weight
+                    if part_upper == horizon[index]:
+                        points, point_weight = part_upper - width * (1 - node)**2, width * 2 * (1 - node) * node_weight
+                    visibility = observer.calculate_ring_visibility(points, alpha[index:index + 1])[0]
+                    if past_quarter:
+                        basis = evaluate_local_basis(nodes, points, N_LOCAL_RINGS)
+                    else:
+                        basis = evaluate_lagrange_basis(nodes, points)
+                    weight_nodes += (point_weight * visibility) @ basis
+                return weight_nodes
+
+            weight_nodes = integrate(nodes) * share
+            if share < 1.0:
+                without = integrate(np.delete(nodes, -2))
+                weight_nodes[:-2] += (1.0 - share) * without[:-1]
+                weight_nodes[-1] += (1.0 - share) * without[-1]
+            weights[index, zone[inside]] = weight_nodes[:np.count_nonzero(inside)] / seen[index, inside]
+            if has_horizon:
+                horizon_weights[index] = weight_nodes[-1] / observer.calculate_ring_node_visibility(ring_mu, alpha[index])[0, 0]
+
+    return weights if horizon_mu is None else (weights, horizon_weights)
+
+
+def find_thin_crescents(disk, alpha):
+    """
+    returns the indices of the phase angles alpha [rad] at which the day side is a crescent that holds fewer than
+    N_RINGS_SEEN_MIN of the disk's rings, thickest first
+    """
+
+    horizon = np.sin(alpha)
+    lowest = disk.mu[disk.mu < disk.mu_edges[1]]
+
+    return [index for index in np.argsort(-horizon) if alpha[index] > np.pi / 2 and horizon[index] > MIN_CRESCENT_WIDTH
+            and np.count_nonzero(lowest < horizon[index] - HORIZON_MARGIN) < N_RINGS_SEEN_MIN]
+
+
+def place_horizon_rings(disk, alpha):
+    """
+    returns the mu0 of the ring at the horizon for each phase angle alpha [rad], (a): just inside the horizon past a
+    quarter phase, where the disk's rings carry the crescent; nan where none is needed (before a quarter phase, at 180
+    deg, and for the thin crescents that sum_thin_crescents gives rings of their own)
+    """
+
+    horizon_mu = np.full(alpha.size, np.nan)
+    past_quarter = (alpha > np.pi / 2) & (np.sin(alpha) > MIN_CRESCENT_WIDTH)
+    thin = find_thin_crescents(disk, alpha) if disk.solve_terminator is not None else []
+    for index in np.flatnonzero(past_quarter):
+        if index not in thin:
+            horizon_mu[index] = (1.0 - HORIZON_OFFSET) * np.sin(alpha[index])
+
+    return horizon_mu
+
+
+def solve_horizon_rings(disk, horizon_mu, alpha, lam):
+    """
+    solves the rings at the horizon (place_horizon_rings), each of the surface of the zone that it lies in and seen
+    from its own phase angle alone, and returns them as a list over the phase angles (None where none is) with the
+    thermal and the reflected flux of each toward its angle, (a, l) each
+    """
+
+    replaced = np.zeros(disk.mu.size, dtype=bool) if disk.melt is None else disk.melt["replaced"]
+
+    def solve(index):
+        """ solves the ring at the horizon of phase angle index, of the surface of the zone that holds it: melt, rock or regolith """
+        ring_mu = horizon_mu[index]
+        edge = int(np.clip(np.searchsorted(disk.mu_edges, ring_mu) - 1, 0, disk.mu_edges.size - 2))
+        zone = np.flatnonzero((disk.mu > disk.mu_edges[edge]) & (disk.mu < disk.mu_edges[edge + 1]))
+        if zone.size and replaced[zone].all():
+            return disk.solve_melt(ring_mu, phase_index=index)
+        if zone.size and all(disk.points[k].get("sintered", False) for k in zone):
+            return disk.solve_rock(ring_mu, phase_index=index)
+        return disk.solve_regolith(ring_mu, phase_index=index)
+
+    wanted = np.flatnonzero(np.isfinite(horizon_mu))
+    solved = dict(zip(wanted, disk.map_points(solve, wanted)))
+    points = [solved.get(index) for index in range(alpha.size)]
+    F_thermal, F_reflected = np.zeros((alpha.size, lam.size)), np.zeros((alpha.size, lam.size))
+    for index, point in solved.items():
+        ring = pick_ring_flux(point)
+        F_thermal[index], F_reflected[index] = ring[0][0], ring[1][0]
+
+    return points, F_thermal, F_reflected
 
 
 def sum_thin_crescents(disk, alpha, F_thermal, F_reflected):
@@ -212,9 +337,7 @@ def sum_thin_crescents(disk, alpha, F_thermal, F_reflected):
     """
 
     horizon = np.sin(alpha)
-    lowest = disk.mu[disk.mu < disk.mu_edges[1]]
-    thin = [index for index in np.argsort(-horizon) if alpha[index] > np.pi / 2 and horizon[index] > MIN_CRESCENT_WIDTH
-            and np.count_nonzero(lowest < horizon[index]) < N_RINGS_SEEN_MIN]
+    thin = find_thin_crescents(disk, alpha)
     crescent_mu, crescent_points, crescent_weights = [], [], [np.zeros((alpha.size, 0))]
     node, node_weight = grids.make_gauss_nodes(N_CRESCENT_RINGS)
     while thin and disk.solve_terminator is not None:
@@ -223,7 +346,8 @@ def sum_thin_crescents(disk, alpha, F_thermal, F_reflected):
         top = horizon[thin[0]]
         mu, mu_weight = top * node, top * node_weight
         points = list(disk.map_points(disk.solve_terminator, mu))
-        served = [index for index in thin if np.count_nonzero(mu < horizon[index]) >= min(N_RINGS_SEEN_MIN, N_CRESCENT_RINGS)]
+        served = [index for index in thin
+                  if np.count_nonzero(mu < horizon[index] - HORIZON_MARGIN) >= min(N_RINGS_SEEN_MIN, N_CRESCENT_RINGS)]
         weights = calculate_ring_weights(mu, mu_weight, np.array([0.0, top]), alpha[served])
         rings = [pick_ring_flux(point) for point in points]
         F_thermal[served] = np.einsum("ak,kal->al", weights, np.array([ring[0][served] for ring in rings]))
@@ -244,7 +368,8 @@ def calculate_phase_curve(params, response, disk, system, F_star, phases, *, exi
     where the melt's mirror reflection is seen (a); night_side, whether internal heat lights the night side, and
     night_point, its one solved point (None if dark); crescent_mu, crescent_points: the rings solved for crescents too
     thin for the disk's own (sum_thin_crescents); and for the contributions ring_weights and crescent_weights, of the disk's
-    rings and of those (a, k), ring_thermal, the thermal flux of each of the disk's rings (a, k, l), and night_thermal, that of
+    rings and of those (a, k), horizon_mu, horizon_points and horizon_weights, the rings at the horizon (a; nan, None and 0
+    where none is, place_horizon_rings; each ring's ring_flux has one row, toward its own angle), ring_thermal, the thermal flux of each of the disk's rings (a, k, l), and night_thermal, that of
     the night side (a, l)
     disk: the disk points to look at (disk.DiskSolution), solved with phases, which is prepare_phases of the same params
     system: the starlight and the internal heat (observables.PlanetSystem); F_star: flux at the stellar surface [W m^-2 um^-1]
@@ -263,13 +388,17 @@ def calculate_phase_curve(params, response, disk, system, F_star, phases, *, exi
             return calculate_melt_ring_flux(disk_points[index], mu[index], alpha, melt["n"], lam), np.zeros((alpha.size, lam.size))
         return pick_ring_flux(disk_points[index])
 
+    # and past a quarter phase a ring at the horizon of each angle, which ends the polynomials there
     rings = [pick_ring(index) for index in range(mu.size)]
-    ring_weights = calculate_ring_weights(mu, mu_weight, disk.mu_edges, alpha)
+    horizon_mu = place_horizon_rings(disk, alpha)
+    horizon_points, horizon_thermal, horizon_reflected = solve_horizon_rings(disk, horizon_mu, alpha, lam)
+    ring_weights, horizon_weights = calculate_ring_weights(mu, mu_weight, disk.mu_edges, alpha, horizon_mu)
     ring_thermal = np.array([ring[0] for ring in rings])
-    F_thermal = np.einsum("ak,kal->al", ring_weights, ring_thermal)
-    F_reflected = np.einsum("ak,kal->al", ring_weights, np.array([ring[1] for ring in rings]))
+    F_thermal = np.einsum("ak,kal->al", ring_weights, ring_thermal) + horizon_weights[:, None] * horizon_thermal
+    F_reflected = np.einsum("ak,kal->al", ring_weights, np.array([ring[1] for ring in rings])) + horizon_weights[:, None] * horizon_reflected
     crescent_mu, crescent_points, crescent_weights = sum_thin_crescents(disk, alpha, F_thermal, F_reflected)
-    ring_weights = np.where(crescent_weights.any(axis=1)[:, None], 0.0, ring_weights)
+    served = crescent_weights.any(axis=1)
+    ring_weights, horizon_weights = np.where(served[:, None], 0.0, ring_weights), np.where(served, 0.0, horizon_weights)
 
     # the twilight under a stellar disk: rings past the terminator where part of the disk is up
     night_edge, night_mu0 = 0.0, 0.0
@@ -279,13 +408,22 @@ def calculate_phase_curve(params, response, disk, system, F_star, phases, *, exi
             ring = pick_ring_flux(point)
             F_thermal, F_reflected = F_thermal + weight * ring[0], F_reflected + weight * ring[1]
 
-    # the night side, if heated from below; without internal heat it is dark
+    # the night side, if heated from below, of the surface that the caps leave past the terminator; without internal
+    # heat it is dark
     has_night_side = bool(system.F_int > 0)
-    night_point = disk.solve_regolith(night_mu0) if has_night_side else None
+    solve_night = disk.solve_regolith if disk.solve_past_terminator is None else disk.solve_past_terminator
+    night_point = solve_night(night_mu0) if has_night_side else None
     night_thermal = np.zeros(F_thermal.shape)
     if has_night_side:
-        night_thermal = calculate_night_flux(response, exit_response, facet_grid, night_point, alpha, n_mu=params["n_mu"],
-                                             night_edge=night_edge)
+        if night_point.get("melt", False):
+            night_thermal = calculate_melt_night_flux(night_point, alpha, params["melt_n"], lam, n_mu=params["n_mu"],
+                                                      night_edge=night_edge)
+        else:
+            rock = night_point.get("sintered", False)
+            night_thermal = calculate_night_flux(disk.rock.response if rock else response,
+                                                 disk.rock.exit_response if rock else exit_response,
+                                                 night_point.get("facet_grid", facet_grid), night_point, alpha,
+                                                 n_mu=params["n_mu"], night_edge=night_edge)
         F_thermal = F_thermal + night_thermal
 
     # the melt's glint: a mirror sphere reflects R(alpha/2) / 4 of S, if melt covers the point halfway between star and observer
@@ -303,6 +441,7 @@ def calculate_phase_curve(params, response, disk, system, F_star, phases, *, exi
     return dict(phase_angle=np.degrees(alpha), Fp=F_planet, Fp_thermal=F_thermal, Fp_reflected=F_reflected, flux_ratio=flux_ratio,
                 flux_ratio_thermal=flux_ratio_thermal, flux_ratio_reflected=flux_ratio_reflected, glint=glint,
                 ring_weights=ring_weights, crescent_weights=crescent_weights, ring_thermal=ring_thermal.transpose(1, 0, 2), night_thermal=night_thermal,
+                horizon_mu=horizon_mu, horizon_points=horizon_points, horizon_weights=horizon_weights,
                 night_side=has_night_side, night_point=night_point, crescent_mu=crescent_mu, crescent_points=crescent_points)
 
 

@@ -53,6 +53,8 @@ def run_soileh(params, response=None, verbose=True, check_response=True, sintere
     = (Rp/R*)^2 Fp/F* with depth_thermal and depth_reflected, the planet's flux Fp [W m^-2 um^-1], Tb [K] and the albedos;
     disk_points, the solved columns of each disk point; and "eclipse" and "phase_curve", the planet seen at the eclipse's
     phase angle and at those of the phase curve, with the diagnostics of the one disk behind both (None if not asked for)
+    a disk point's ring_flux has a row for the eclipse's angle first (with return_eclipse), then one for each of the phase
+    curve's, whose arrays in out["phase_curve"] have the latter only
     alpha: phase angle [rad] at which the eclipse spectrum sees the planet; alpha_contact: that of first contact, the orbit's alone
     response: a RegolithResponse to reuse between models with the same optics, grids and column parameters; build it from
     the optics after weathering (weathering.weather_optics)
@@ -92,6 +94,12 @@ def solve_planet(params, response, verbose, check_response, sintered_response):
         if params["optics_file"] is None:
             raise ValueError("porosity or grain_size = 'file' needs optics_file, the table that gives them")
         params = fill_table_properties(params, read.read_table_properties(params["optics_file"]), params["optics_file"])
+
+    # where the optics come from, for the metadata: decided before response is built
+    optics_source = "blackbody" if params["blackbody"] else "response" if response is not None and not check_response else "file"
+    sintered_optics_source = None
+    if params["sinter_T"] is not None:
+        sintered_optics_source = "response" if sintered_response is not None and not check_response else "file"
 
     if params["blackbody"]:
         omega_star, delta_star = column.make_blackbody_optics(lam)
@@ -148,7 +156,8 @@ def solve_planet(params, response, verbose, check_response, sintered_response):
     out = dict(lam=lam, dlam=dlam, Fstar=F_star, ssa=omega_star, delta=delta_star, T_max=system.T_max, S_bol=system.S_bol,
                F_int=system.F_int, z=response.z_lay, response=response, alpha=alpha,
                alpha_contact=scattering.calculate_contact_angle(params), theta_star=theta_star, backscatter=backscatter,
-               sintered_response=None if sintered is None else sintered.response, eclipse=None, phase_curve=observed_phases)
+               sintered_response=None if sintered is None else sintered.response, eclipse=None, phase_curve=observed_phases,
+               optics_source=optics_source, sintered_optics_source=sintered_optics_source)
     if has_eclipse:
         out["eclipse"] = observables.summarize_eclipse(params, response, solution, system, phase_curve.pick_phase_angles(seen, 0))
 

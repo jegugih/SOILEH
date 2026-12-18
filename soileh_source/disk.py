@@ -3,6 +3,9 @@ solves the disk points of the planet for one choice of lighting, and keeps them 
 mu0: cosine of the stellar zenith angle at a disk point, of the disk's center under a stellar disk
 """
 
+import ctypes
+import ctypes.util
+import sys
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 
@@ -12,11 +15,43 @@ from soileh_source import disk_point
 from soileh_source import facets
 from soileh_source import grids
 from soileh_source import lateral
+from soileh_source import phase_curve
 from soileh_source import sinter_melt
 from soileh_source import stellar_disk
 from soileh_source.parameters import Lighting
 
 N_TWILIGHT_RINGS = 4            # Gauss rings in mu0 across the twilight zone of a stellar disk
+
+
+def load_memory_release():
+    """
+    returns a function that hands the memory that the C allocator keeps after arrays are freed back to the system, or
+    None where there is none: macOS keeps it (4.7 of 5.7 GB in a run of 1,600 wavelengths on one thread), Linux's glibc in part
+    """
+
+    try:
+        if sys.platform == "darwin":
+            release = ctypes.CDLL("/usr/lib/libSystem.B.dylib").malloc_zone_pressure_relief
+            release.argtypes, release.restype = [ctypes.c_void_p, ctypes.c_size_t], ctypes.c_size_t
+            return lambda: release(None, 0)
+        if sys.platform.startswith("linux"):
+            trim = ctypes.CDLL(ctypes.util.find_library("c")).malloc_trim
+            trim.argtypes, trim.restype = [ctypes.c_size_t], ctypes.c_int
+            return lambda: trim(0)
+    except (OSError, AttributeError, TypeError):
+        pass
+
+    return None
+
+
+RELEASE_MEMORY = load_memory_release()
+
+
+def release_memory():
+    """ hands freed memory back to the system, where the allocator keeps it (load_memory_release) """
+
+    if RELEASE_MEMORY is not None:
+        RELEASE_MEMORY()
 
 
 @dataclass
@@ -52,6 +87,11 @@ class DiskSolution:
     solve_terminator(mu0): solves one more point of the surface that reaches the terminator, regolith or rock; None if it is melt
     map_points: applies a function to several mu0, e.g. the map of a thread pool
     twilight_mu, twilight_weight, twilight_points: the rings past the terminator that a stellar disk still lights
+    solve_past_terminator(mu0): solves a point past the terminator, of the surface that the caps leave there
+    (sinter_melt.solve_past_terminator), for the twilight and the night side; a point of melt has melt = True
+    solve_rock(mu0), solve_melt(mu0): solve one more point of rock or of melt, as the rings at the horizon need (None
+    without sintering for solve_rock)
+    rock: the RegolithSurface of the sintered rock, None without sinter_T
     """
 
     lighting: Lighting
@@ -68,6 +108,10 @@ class DiskSolution:
     twilight_points: list = field(default_factory=list)
     solve_terminator: Optional[Callable] = None
     map_points: Callable = map
+    solve_past_terminator: Optional[Callable] = None
+    rock: Optional[RegolithSurface] = None
+    solve_rock: Optional[Callable] = None
+    solve_melt: Optional[Callable] = None
 
 
 def solve_disk(params, regolith, system, lighting, *, theta_star, sintered=None, seen_at_eclipse=True, seen_at_phases=False,
@@ -91,19 +135,27 @@ def solve_disk(params, regolith, system, lighting, *, theta_star, sintered=None,
         lateral_conductance = lateral.calculate_lateral_conductance(surface.response.z_int, surface.response.k_cond,
                                                                     surface.roughness_length if surface.rms > 0 else None)
 
-        def solve(mu0, observed=True):
+        def solve(mu0, observed=True, phase_index=None):
             """
             solves a disk point of the surface with stellar zenith cosine mu0; observed=False leaves out what the
-            observers need, for a point that only its temperatures are wanted of
+            observers need, for a point that only its temperatures are wanted of; phase_index: the one phase angle
+            that the point is seen from, as a ring at the horizon is (phase_curve.pick_phase_geometry)
             """
-            return disk_point.solve_disk_point(
+            phases = surface.phases if seen_at_phases and observed else None
+            if phases is not None and phase_index is not None:
+                phases = phase_curve.pick_phase_geometry(phases, phase_index)
+            point = disk_point.solve_disk_point(
                 surface.response, facet_grid, mu0, system.S, F_int=system.F_int, rerad=params["rerad"],
                 lateral_conductance=lateral_conductance,
                 backscatter=surface.backscatter, backscatter_zero_phase=surface.backscatter_zero_phase,
-                exit_response=surface.exit_response, phases=surface.phases if seen_at_phases and observed else None,
+                exit_response=surface.exit_response, phases=phases,
                 return_intensity=seen_at_eclipse and observed,
                 return_albedos=observed,
                 return_contributions=params["return_contributions"] and seen_at_eclipse and observed)
+
+            # the arrays of the solve are gone: without this, the memory that they took stays with the process
+            release_memory()
+            return point
 
         return facet_grid, solve
 
@@ -114,9 +166,9 @@ def solve_disk(params, regolith, system, lighting, *, theta_star, sintered=None,
     if sintered is not None:
         rock_facet_grid, solve_rock = build_solver(sintered)
 
-        def solve_sintered(mu0, observed=True):
-            """ solves a disk point of sintered rock with stellar zenith cosine mu0; observed: as for the regolith """
-            return dict(solve_rock(mu0, observed), sintered=True, z=sintered.response.z_lay, facet_grid=rock_facet_grid)
+        def solve_sintered(mu0, observed=True, phase_index=None):
+            """ solves a disk point of sintered rock with stellar zenith cosine mu0; observed, phase_index: as for the regolith """
+            return dict(solve_rock(mu0, observed, phase_index), sintered=True, z=sintered.response.z_lay, facet_grid=rock_facet_grid)
 
     mu, mu_weight = grids.make_gauss_nodes(params["n_mu"])
     points = list(map_points(solve_regolith, mu))
@@ -124,19 +176,48 @@ def solve_disk(params, regolith, system, lighting, *, theta_star, sintered=None,
     if params["sinter_T"] is not None or params["melt_T"] is not None:
         mu, mu_weight, mu_edges, points, sinter, melt = sinter_melt.replace_hot_surface(
             params, regolith.response, mu, mu_weight, points, solve_regolith, solve_sintered, S=system.S, F_int=system.F_int,
-            map_points=map_points)
+            sintered_response=None if sintered is None else sintered.response, map_points=map_points)
     solution = DiskSolution(lighting=lighting, facet_grid=facet_grid, solve_regolith=solve_regolith, mu=mu, mu_weight=mu_weight,
-                            points=points, mu_edges=mu_edges, sinter=sinter, melt=melt, map_points=map_points)
+                            points=points, mu_edges=mu_edges, sinter=sinter, melt=melt, map_points=map_points, rock=sintered)
 
     # the surface next to the terminator, which a thin crescent is made of
     if not (melt is not None and melt["replaced"][0]):
         solution.solve_terminator = solve_sintered if sinter is not None and sinter["sintered"][0] else solve_regolith
+
+    # past the terminator: the regolith, or what a cap that reaches the terminator turns it into where it is hot enough
+    alpha = regolith.phases.alpha if seen_at_phases and regolith.phases is not None else None
+
+    def solve_melt(mu0, phase_index=None):
+        """
+        solves a point of melt, which mirrors a point star, so that past the terminator it is unlit, as it sees the
+        phases, or the one of phase_index
+        """
+        point = dict(sinter_melt.solve_melt_point(regolith.response, mu0, system.S, system.F_int, params["melt_n"]), melt=True)
+        if alpha is not None:
+            seen = alpha if phase_index is None else alpha[phase_index:phase_index + 1]
+            point["ring_flux"] = (phase_curve.calculate_melt_ring_flux(point, mu0, seen, params["melt_n"], regolith.response.lam),
+                                  np.zeros((seen.size, regolith.response.lam.size)))
+        return point
+
+    solution.solve_rock, solution.solve_melt = solve_sintered, solve_melt
+    if sinter_melt.reaches_terminator(sinter) or sinter_melt.reaches_terminator(melt):
+        layers = sinter_melt.find_tested_layers(regolith.response, system.S, system.F_int, warn=False)
+        rock_layers = None if sintered is None else sinter_melt.find_tested_layers(sintered.response, system.S, system.F_int, warn=False)
+
+        def solve_past_terminator(mu0):
+            """ solves a point past the terminator, of the surface that the caps leave there """
+            return sinter_melt.solve_past_terminator(params, mu0, sinter, melt, solve_regolith, solve_sintered, solve_melt,
+                                                     layers=layers, rock_layers=rock_layers, F_int=system.F_int)
+
+        solution.solve_past_terminator = solve_past_terminator
+    else:
+        solution.solve_past_terminator = solve_regolith
 
     # the twilight under a stellar disk: rings past the terminator where part of the disk is up
     if disk_sources is not None:
         node, node_weight = grids.make_gauss_nodes(N_TWILIGHT_RINGS)
         night_edge = np.sin(theta_star)
         solution.twilight_mu, solution.twilight_weight = -night_edge * node, night_edge * node_weight
-        solution.twilight_points = list(map_points(solve_regolith, solution.twilight_mu))
+        solution.twilight_points = list(map_points(solution.solve_past_terminator, solution.twilight_mu))
 
     return solution

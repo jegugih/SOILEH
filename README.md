@@ -42,7 +42,7 @@ curl -L -o optical_constants/iron.yml https://raw.githubusercontent.com/polyansk
 curl -L -o optical_constants/graphite.yml https://raw.githubusercontent.com/polyanskiy/refractiveindex.info-database/main/database/data/main/C/nk/Querry-DixonKS2.yml
 ```
 
-Save the following as `soileh_example.py` in the repository root. Run it with `python soileh_example.py`. It writes two text files in the current directory and prints the planet-to-star flux ratio near 2 µm.
+Save the following as `soileh_example.py` in the repository root. Run it with `python soileh_example.py`. It writes two text files in the current directory and prints the planet-to-star flux ratio near 15 µm.
 
 ```python
 import numpy as np
@@ -53,7 +53,7 @@ import soileh
 lam_um = np.geomspace(0.1, 250.0, 10000)
 lam_m = lam_um * 1e-6
 h, c, k = 6.62607015e-34, 299792458.0, 1.380649e-23
-T_star = 3200.0
+T_star = 3500.0
 flux = 2 * np.pi * h * c**2 / lam_m**5 / np.expm1(h * c / (lam_m * k * T_star))
 np.savetxt("example_star.txt", np.column_stack((lam_um, flux)))
 
@@ -69,19 +69,19 @@ params = dict(
     soileh.PARAMS,
     stellar_file="example_star.txt",
     optics_file="example_optics.txt",
-    Rstar=0.25, Rp=1.2, a=0.007,
+    Rstar=0.4, Rp=1.2, a=0.025,
     roughness_rms=20.0, k_cond=1e-3,
     n_lam=400, n_threads=1,
     n_layers=None, z_max_mult=None,
 )
 out = soileh.run_soileh(params, verbose=False)
-i = np.argmin(np.abs(out["lam"] - 2.0))
+i = np.argmin(np.abs(out["lam"] - 15.0))
 print(f'Wavelength: {out["lam"][i]:.2f} um')
 for key in ("depth", "depth_thermal", "depth_reflected"):
     print(f"{key}: {1e6 * out[key][i]:.3f} ppm")
 ```
 
-For these inputs, expect about **48.3 ppm at 2.01 µm**, including 8.4 ppm of reflected light. (Note: this is a single wavelength bin. To compare with broadband photometry, integrate the planetary and stellar spectra separately with the appropriate weighting for the instrument, then take their ratio.)
+For these inputs, expect about **109.08 ppm at 15.13 µm**, including 0.07 ppm of reflected light. (Note: this is a single wavelength bin. To compare with broadband photometry, integrate the planetary and stellar spectra separately with the appropriate weighting for the instrument, then take their ratio.)
 
 If the example runs slowly, try limiting the threads used by your numerical libraries. SOILEH’s `n_threads` distributes disk points independently of these libraries.
 
@@ -208,7 +208,7 @@ SOILEH allows for welding the regolith into rock where it is hot enough. Set `si
 
 ### Melt
 
-Similar to sintering, SOILEH allows for melting the surface where it is hot enough. Set `melt_T` in K to specify the temperature of the solidus (default `None` which turns melting off). Disk points exceeding this chosen temperature will be replaced with the melt. By default the hottest layer in the column sets the threshold. Use `melt_test="surface"` to check the top layer only, or `melt_replace=False` to report melt fractions only without the replacement. With `sinter_T` also set, melting is checked after sintering. Rocks usually melt less easily because it conducts heat away from its hottest layer more efficiently, so the melt zone is usually in the center of a sintered zone (where it is hottest). If the unsintered regolith melts first, the melt replaces the whole zone and no sintered rock is left.
+Similar to sintering, SOILEH allows for melting the surface where it is hot enough. Set `melt_T` in K to specify the temperature of the solidus (default `None` which turns melting off). Disk points exceeding this chosen temperature will be replaced with the melt. By default the hottest layer in the column sets the threshold. Use `melt_test="surface"` to check the top layer only, or `melt_replace=False` to report melt fractions only without the replacement. With `sinter_T` also set, melting is checked after sintering. Rocks usually melt less easily because it conducts heat away from its hottest layer more efficiently. If the unsintered zone around the sintered zone melts first, the melt replaces the whole zone and no sintered rock is left (i.e. you can't have sintered substellar zone surrounded by melts). 
 
 
 ## Reading results

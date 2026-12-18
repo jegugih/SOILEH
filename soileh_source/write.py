@@ -29,21 +29,26 @@ def make_melt_summary(melt):
         action = "not replaced (melt_replace = False)"
     else:
         action = f"replaced by melt or glass (mu0 > {melt['mu_edge']:.4f})"
+    surface = "sintered rock" if melt["tested_rock"] else "regolith"
 
-    return (f"melt_T = {melt['T_solidus']:g} K ({melt['test']}), melt_n = {melt['n']:g}: dayside share of regolith above it "
-            f"{melt['f_surface']:.3f} at the surface, {melt['f_column']:.3f} anywhere in the column; "
+    return (f"melt_T = {melt['T_solidus']:g} K ({melt['test']}), melt_n = {melt['n']:g}: dayside share of {surface} above it "
+            f"{melt['f_surface']:.3f} at the surface, {melt['f_column']:.3f} anywhere above {1e6 * melt['z_tested']:.3g} um; "
             f"{melt['f_replaced']:.3f} {action}, {melt['f_liquid']:.3f} still liquid; glint = {melt.get('glint', False)}")
 
 
-def make_sinter_summary(params, sinter):
-    """ makes a one-line summary of the sintering """
+def make_sinter_summary(params, sinter, out=None):
+    """ makes a one-line summary of the sintering; out: the run's results, for where the rock's optics came from """
 
     rock = list_sintered_parameters(params)
+    optics = params["sinter_optics_file"]
+    if out is not None and out.get("sintered_optics_source") == "response":
+        optics = f"a sintered_response passed without a check (optics sha256 {hash_optics(out['sintered_response'])[:12]})"
 
     return (f"sinter_T = {sinter['T_sinter']:g} K ({sinter['test']}): dayside share of loose regolith above it "
-            f"{sinter['f_above']:.3f} (mu0 > {sinter['mu_edge']:.4f}), {sinter['f_sintered']:.3f} sintered rock of "
-            f"{params['sinter_optics_file']}, k_cond = {rock['k_cond']:g} W/m/K, roughness_rms = {rock['roughness_rms']:g} deg, "
-            f"roughness_length = {rock['roughness_length']} m")
+            f"{sinter['f_above']:.3f} (mu0 > {sinter['mu_edge']:.4f}), {sinter['f_sintered']:.3f} sintered rock of {optics}, "
+            f"k_cond = {rock['k_cond']:g} W/m/K, roughness_rms = {rock['roughness_rms']:g} deg, "
+            f"roughness_length = {rock['roughness_length']} m"
+            + (f"; tested above {1e6 * sinter['z_tested']:.3g} um" if sinter["test"] == "column" else "; top layer tested"))
 
 
 def make_backscatter_header(params, out):
@@ -77,12 +82,14 @@ def make_header(params, out, solution):
     """
 
     weathered = ""
-    if params["weathering_fraction"] > 0:
+    if params["weathering_fraction"] > 0 and out.get("optics_source", "file") == "file":
         weathered = (f", weathered by {params['weathering_fraction']:g} of {params['weathering_file']} "
                      f"{params['weathering_site']} the grains")
         if params["weathering_site"] == "inside":
             weathered += f" (grain_size = {params['grain_size']:g} um, grain_n = {params['grain_n']:g})"
     optics = "blackbody" if params["blackbody"] else params["optics_file"]
+    if out.get("optics_source") == "response":
+        optics = f"those of a response passed without a check (sha256 {hash_optics(out['response'])[:12]}), not optics_file"
     header = (f"optics = {optics}{weathered}; star = {params['stellar_file']}; "
               f"Rstar = {params['Rstar']} R_sun, Rp = {params['Rp']} R_earth, "
               f"a = {params['a']} AU, k_cond = {params['k_cond']} W/m/K, T_int = {params['T_int']} K, "
@@ -97,7 +104,7 @@ def make_header(params, out, solution):
     if out["response"].exact_angles:
         header += "; column radiation exact in angle (exact_angles = True)"
     if solution["sinter"] is not None:
-        header += "; " + make_sinter_summary(params, solution["sinter"])
+        header += "; " + make_sinter_summary(params, solution["sinter"], out)
     if solution["melt"] is not None:
         header += "; " + make_melt_summary(solution["melt"])
     if out["backscatter"] is not None:
@@ -154,7 +161,7 @@ def print_summary(params, out):
     print_disk_points(out)
     print(f"[albedo] Bond albedo A_B = {out['A_B']:.4f}")
     if out["sinter"] is not None:
-        print(f"[sinter] {make_sinter_summary(params, out['sinter'])}")
+        print(f"[sinter] {make_sinter_summary(params, out['sinter'], out)}")
     if out["melt"] is not None:
         print(f"[melt] {make_melt_summary(out['melt'])}")
     if out["phase_curve"] is not None:
@@ -182,7 +189,7 @@ def write_albedos(prefix, header, out):
 
     np.savetxt(prefix + "_albedo.txt", np.column_stack([out["lam"], out["A_g"], out["A_s"], out["A_obs"]]), fmt="%.6e",
                header=header + f"\nBond albedo A_B = {out['A_B']:.6f} (A_s weighted by the stellar spectrum at the planet)\n"
-                      "A_g: geometric albedo, zero phase, point star; A_s: spherical albedo; A_obs: depth_reflected (a / Rp)^2 at "
+                      "A_g: geometric albedo, zero phase, seen from the star's center, of the day side as lit (under a stellar disk with soft_shadows); A_s: spherical albedo; A_obs: depth_reflected (a / Rp)^2 at "
                       f"the observer's phase angle ({np.degrees(out['alpha']):.4f} deg); reflected photons only\n"
                       "lambda_um  A_g  A_s  A_obs")
 
@@ -316,6 +323,12 @@ def describe_convergence(points):
                 T_within_table=bool(T_min is None or (T_min >= column.T_TABLE_MIN and T_max <= column.T_TABLE_MAX)))
 
 
+def name_surface(point):
+    """ returns the surface of a disk point: "regolith", "rock" (sintered) or "melt" """
+
+    return "melt" if point.get("melt", False) else "rock" if point.get("sintered", False) else "regolith"
+
+
 def describe_solution(solution):
     """ returns what the metadata keeps of one solution of the disk, out["eclipse"] or out["phase_curve"], as a dict """
 
@@ -327,6 +340,8 @@ def describe_solution(solution):
     points = solution["disk_points"] + solution["twilight_points"] + solution.get("crescent_points", [])
     if solution.get("night_point") is not None:
         points = points + [solution["night_point"]]
+    horizon = solution.get("horizon_points")
+    points = points + [point for point in (horizon if isinstance(horizon, list) else []) if point is not None]
 
     return dict(lighting=solution["lighting"], n_disk_points=len(solution["disk_points"]),
                 n_twilight_rings=len(solution["twilight_points"]), starlight_caught=solution.get("starlight_caught"),
@@ -336,7 +351,30 @@ def describe_solution(solution):
                                                         f_sintered=sinter["f_sintered"]),
                 melt=None if melt is None else dict(summary=make_melt_summary(melt), mu_edge=melt["mu_edge"],
                                                     f_replaced=melt["f_replaced"], f_liquid=melt["f_liquid"]),
+                past_terminator=dict(twilight=[name_surface(point) for point in solution["twilight_points"]],
+                                     night=None if solution.get("night_point") is None else name_surface(solution["night_point"])),
                 convergence=describe_convergence(points))
+
+
+def hash_optics(response):
+    """ returns the SHA-256 of the optics that a column response was built from, omega* and delta* on its grid, as hex """
+
+    return hashlib.sha256(np.ascontiguousarray(np.stack([response.omega_star, response.delta_star])).tobytes()).hexdigest()
+
+
+def describe_optics(path, source, response):
+    """
+    returns what the metadata keeps of a surface's optics: the file, its SHA-256 and header, or for optics that came
+    with a response passed without a check, which the file did not give, the SHA-256 of those optics themselves
+    """
+
+    described = dict(source=source, used_sha256=hash_optics(response))
+    if source == "file":
+        described.update(file=path, sha256=hash_file(path), header=read_file_header(path))
+    elif source == "response":
+        described.update(file=None, unused_file=path)
+
+    return described
 
 
 def make_metadata(params, out):
@@ -348,8 +386,7 @@ def make_metadata(params, out):
         model=dict(name="soileh", commit=commit, modified_since_commit=modified),
         written=datetime.datetime.now().isoformat(timespec="seconds"),
         parameters=dict(params),
-        inputs=dict(optics=dict(file=params["optics_file"], sha256=hash_file(params["optics_file"]),
-                                header=read_file_header(params["optics_file"])),
+        inputs=dict(optics=describe_optics(params["optics_file"], out.get("optics_source", "file"), response),
                     star=dict(file=params["stellar_file"], sha256=hash_file(params["stellar_file"]),
                               header=read_file_header(params["stellar_file"]))),
         roughness_rms=dict(one_directional_deg=params["roughness_rms"],
@@ -367,12 +404,13 @@ def make_metadata(params, out):
         phase_curve=None)
     if out["sintered_response"] is not None:
         rock = out["sintered_response"]
-        metadata["inputs"]["sinter_optics"] = dict(file=params["sinter_optics_file"], sha256=hash_file(params["sinter_optics_file"]),
-                                                   header=read_file_header(params["sinter_optics_file"]))
+        metadata["inputs"]["sinter_optics"] = describe_optics(params["sinter_optics_file"],
+                                                              out.get("sintered_optics_source", "file"), rock)
         metadata["sintered_column"] = dict(n_layers=rock.n_layers, z_max_mult=rock.z_max_mult, top_layer_um=rock.dz[0] * 1e6,
                                            bottom_depth_um=rock.z_int[-1] * 1e6, beam_leak=rock.beam_leak, k_cond=rock.k_cond)
     if params["weathering_file"] is not None:
-        metadata["inputs"]["weathering"] = dict(file=params["weathering_file"], sha256=hash_file(params["weathering_file"]))
+        metadata["inputs"]["weathering"] = dict(file=params["weathering_file"], sha256=hash_file(params["weathering_file"]),
+                                                applied=params["weathering_fraction"] > 0 and out.get("optics_source", "file") == "file")
 
     # the eclipse spectrum: the planet seen from one phase angle, its thermal and its reflected light alike
     if out["eclipse"] is not None:

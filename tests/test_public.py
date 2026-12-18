@@ -99,7 +99,7 @@ def test_scaling_the_column_changes_nothing(make_params):
 
     rows = np.array([[0.1, 0.7, 80.0], [2.0, 0.7, 80.0], [5.0, 0.1, 40.0], [250.0, 0.1, 40.0]])
     one, three = [run(make_params(rows * [1, 1, scale], k_cond=0.1 * scale, roughness_length=0.01 * scale)) for scale in (1.0, 3.0)]
-    assert np.allclose(one["depth"], three["depth"], rtol=1e-9)
+    assert np.allclose(one["depth"], three["depth"], rtol=1e-9, atol=0)
 
 
 # ---------------------------------------------------------------- roughness and conduction between facets
@@ -132,8 +132,8 @@ def test_eclipse_is_the_phase_curve_at_first_contact(make_params):
     out = run(dict(params, phase_curve_angles=[0.0, np.degrees(contact)]))
     zero = run(dict(params, eclipse_phase_angle=0.0))
     assert out["alpha"] == pytest.approx(contact) and zero["alpha_contact"] == pytest.approx(contact)
-    assert np.allclose(out["depth"], out["phase_curve"]["flux_ratio"][1], rtol=1e-12)
-    assert np.allclose(zero["depth"], out["phase_curve"]["flux_ratio"][0], rtol=1e-12)
+    assert np.allclose(out["depth"], out["phase_curve"]["flux_ratio"][1], rtol=1e-12, atol=0)
+    assert np.allclose(zero["depth"], out["phase_curve"]["flux_ratio"][0], rtol=1e-12, atol=0)
     assert np.sum(zero["Fp"] * zero["dlam"]) > np.sum(out["Fp"] * out["dlam"])
 
 
@@ -143,7 +143,70 @@ def test_orbital_phases(make_params):
     params = make_params(orbital_phases=[0.0, 0.25, 0.5], return_eclipse=False)
     edge_on, face_on = run(params)["phase_curve"], run(dict(params, inclination=0.0))["phase_curve"]
     assert np.allclose(edge_on["phase_angle"], [180.0, 90.0, 0.0], atol=1e-5) and np.allclose(face_on["phase_angle"], 90.0)
-    assert np.allclose(face_on["flux_ratio"], edge_on["flux_ratio"][1], rtol=1e-9)
+    assert np.allclose(face_on["flux_ratio"], edge_on["flux_ratio"][1], rtol=1e-9, atol=0)
+
+
+def test_orbital_phases_are_symmetric(make_params):
+    """ an edge-on orbit looks the same before and after the eclipse, also where sin(alpha) rounds onto a disk node """
+
+    curve = run(make_params(n_mu=7, orbital_phases=[1 / 12, 11 / 12], return_eclipse=False))["phase_curve"]
+    assert np.allclose(curve["flux_ratio"][0], curve["flux_ratio"][1], rtol=1e-12, atol=0)
+    assert curve["ring_weights"].max() < 1.0
+
+
+def test_ring_weights_are_bounded_where_rounding_puts_a_ring_on_the_horizon():
+    """ without a ring at the horizon, a ring that rounding puts just inside it counts as hidden: no weight of 1e20 """
+
+    mu, mu_weight = soileh.grids.make_gauss_nodes(7)
+    weights = soileh.phase_curve.calculate_ring_weights(mu, mu_weight, np.array([0.0, 1.0]), np.radians([150.0, 149.99999999999997]))
+    assert np.allclose(weights[0], weights[1], rtol=1e-12, atol=0) and weights.max() < 1.0
+
+
+def test_ring_weights_are_smooth_in_phase():
+    """ the weights with rings at the horizon sum a smooth ring flux into a phase curve without kinks, 95-160 deg """
+
+    mu, mu_weight = soileh.grids.make_gauss_nodes(7)
+    alpha = np.radians(np.arange(95.0, 160.0, 0.1))
+    horizon_mu = (1.0 - soileh.phase_curve.HORIZON_OFFSET) * np.sin(alpha)
+    weights, horizon_weights = soileh.phase_curve.calculate_ring_weights(mu, mu_weight, np.array([0.0, 1.0]), alpha, horizon_mu)
+    intensity = lambda mu0: 1.0 / np.expm1(5.0 / np.maximum(mu0, 1e-12)**0.25)            # a Wien-side ring, T ~ mu0^(1/4)
+    seen = soileh.observer.calculate_ring_node_visibility(mu, alpha)
+    horizon_seen = np.array([soileh.observer.calculate_ring_node_visibility(m, a)[0, 0] for m, a in zip(horizon_mu, alpha)])
+    log_flux = np.log(np.sum(weights * seen * intensity(mu), axis=1) + horizon_weights * horizon_seen * intensity(horizon_mu))
+    assert np.abs(np.diff(log_flux, 2)).max() < 1e-3
+
+
+def test_phase_curve_is_smooth_where_the_horizon_crosses_a_ring(make_params):
+    """ past a quarter phase a ring at the horizon ends the sum there, so the curve doesn't kink where the horizon crosses a ring """
+
+    crossing = 180.0 - np.degrees(np.arcsin(soileh.grids.make_gauss_nodes(7)[0][-3]))         # about 135.3 deg
+    out = run(make_params(roughness_rms=0.0, n_mu=7, phase_curve_angles=crossing + np.array([-0.1, 0.0, 0.1]), return_eclipse=False))
+    log_flux = np.log(out["phase_curve"]["flux_ratio_thermal"][:, np.argmin(np.abs(out["lam"] - 2.0))])
+    assert abs(log_flux[0] + log_flux[2] - 2 * log_flux[1]) < 1e-3
+    assert np.isfinite(out["phase_curve"]["horizon_mu"]).all()
+
+
+# ---------------------------------------------------------------- sintering and melt
+def test_melt_ignores_the_depth_of_the_column(make_params):
+    """ with internal heat the bottom of the column warms with its depth; what melts depends on the layers the starlight heats """
+
+    replaced = []
+    for z_max_mult, n_layers in ((10.0, 80), (20.0, 80), (20.0, 160)):
+        out = run(make_params(roughness_rms=0.0, T_int=600.0, melt_T=1200.0, k_cond=1e-3, z_max_mult=z_max_mult, n_layers=n_layers))
+        replaced.append(out["melt"]["f_replaced"])
+    assert 0.1 < replaced[0] < 0.3 and np.ptp(replaced) < 0.01
+
+
+def test_sintering_reaches_past_the_terminator(make_params):
+    """ a day side sintered down to the terminator leaves rock past it where it is as hot, and that night side is the rock's """
+
+    rock = [[0.1, 0.2, 30.0], [2.0, 0.2, 30.0], [5.0, 0.05, 20.0], [250.0, 0.05, 20.0]]
+    common = dict(roughness_rms=0.0, T_int=700.0, phase_curve_angles=[90.0, 180.0])
+    out = run(make_params(sinter_T=600.0, sinter_optics_file=make_params(rock)["optics_file"], sinter_k_cond=2.0, k_cond=1e-3, **common))
+    all_rock = run(make_params(rock, k_cond=2.0, shoe_B0=0.0, **common))                    # rock has no shadow-hiding surge
+    assert out["sinter"]["f_sintered"] == 1.0 and out["phase_curve"]["night_point"]["sintered"]
+    assert all(point["sintered"] for point in out["phase_curve"]["twilight_points"])
+    assert np.allclose(out["phase_curve"]["flux_ratio"][1], all_rock["phase_curve"]["flux_ratio"][1], rtol=1e-9, atol=0)
 
 
 def test_contributions_add_up(make_params):

@@ -95,11 +95,27 @@ def calculate_disk_contributions(disk, z_int, seen):
             emission += crescent_weight * point["emission_by_layer"]
             emission_pool += crescent_weight * point["emission_from_pool"]
 
-    # the twilight zone under a stellar disk: loose regolith past the terminator
+    # the ring at the horizon past a quarter phase, which ends the polynomials there
+    horizon_point, horizon_weight = seen.get("horizon_points"), seen.get("horizon_weights", 0.0)
+    if horizon_point is not None and horizon_weight != 0:
+        if "emission_by_layer" in horizon_point and not horizon_point.get("sintered", False):
+            emission += horizon_weight * horizon_point["emission_by_layer"]
+            emission_pool += horizon_weight * horizon_point["emission_from_pool"]
+        else:
+            emission_unlayered = emission_sintered if horizon_point.get("sintered", False) else emission_melt
+            emission_unlayered += horizon_weight * horizon_point["ring_flux"][0][0]
+
+    # the twilight zone under a stellar disk: past the terminator, loose regolith, or the rock or melt of a cap that reaches it
     for weight, point in zip(disk.twilight_weight, disk.twilight_points):
-        heating += 2 * weight * (point["stellar_heating"] @ point["area"])
-        emission += weight * point["emission_by_layer"]
-        emission_pool += weight * point["emission_from_pool"]
+        if "emission_by_layer" in point and not point.get("sintered", False):
+            heating += 2 * weight * (point["stellar_heating"] @ point["area"])
+            emission += weight * point["emission_by_layer"]
+            emission_pool += weight * point["emission_from_pool"]
+        else:
+            emission_unlayered = emission_sintered if point.get("sintered", False) else emission_melt
+            emission_unlayered += weight * point["ring_flux"][0][0]
+            absorbed = np.sum(point["stellar_heating"] @ point["area"]) if "stellar_heating" in point else point.get("absorbed_starlight", 0.0)
+            melt_heating += 2 * weight * absorbed
 
     # how much of the thermal light and of the absorbed starlight the layers account for
     by_layers = emission.sum(axis=1)
