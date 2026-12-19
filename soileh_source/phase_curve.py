@@ -38,6 +38,7 @@ HORIZON_MARGIN = 1e-9           # in mu0; a ring closer than this below the hori
 # past a quarter phase, a ring solved at the horizon ends the polynomials there, so that they need not reach past the
 # rings in sight, which would make the phase curve step wherever the horizon crosses a ring
 HORIZON_OFFSET = 1e-4           # relative: the ring sits at mu0 = (1 - HORIZON_OFFSET) sin(alpha), where a sliver of it is seen
+QUARTER_BLEND = np.radians(5.0)  # past a quarter phase, the sums before and after blend over this, so that 90 deg doesn't step
 HORIZON_FADE = (0.1, 0.5)       # the disk's ring next below fades out between these distances from it, in the spacing of
                                 # the disk's rings there, so that no two rings crowd the polynomials and nothing steps
 
@@ -181,6 +182,75 @@ def evaluate_local_basis(nodes, points, n_local):
     return basis
 
 
+def weigh_zone(mu, mu_weight, zone, lower, upper, seen, node, node_weight, alpha, past_quarter, ring_mu):
+    """
+    returns the weights of the rings of one zone of the disk (zone, indices into mu) toward one phase angle alpha [rad],
+    and that of the ring at the horizon ring_mu (0 if it is not in the zone): with past_quarter, the rings above the
+    horizon are hidden and the polynomials end at ring_mu; without it, the sum of a quarter phase or less
+    seen: the node-summed visibility of the zone's rings toward alpha (observer.calculate_ring_node_visibility)
+    node, node_weight: Gauss nodes on [0, 1] for the integrals
+    """
+
+    zone_weights, horizon_weight = np.zeros(zone.size), 0.0
+    horizon = np.sin(alpha)
+
+    # every ring of the zone seen whole: the nodes' own weights
+    if not past_quarter and horizon <= lower:
+        return mu_weight[zone], horizon_weight
+
+    # the rings that the observer sees any of, up to top; past a quarter phase, a ring at the horizon is hidden,
+    # so that phase angles that differ by rounding, as 1/12 and 11/12 of an orbit, see the same rings
+    top = min(upper, horizon) if past_quarter else upper
+    limit = top - HORIZON_MARGIN if past_quarter and top == horizon else top
+    inside = (mu[zone] < limit) & (seen > 0)
+
+    # the ring at the horizon, if this zone holds it, and the share of the disk's ring next below it
+    has_horizon = bool(past_quarter and lower < ring_mu < upper)
+    if has_horizon:
+        inside &= mu[zone] < ring_mu
+    if not (inside.any() or has_horizon):
+        return zone_weights, horizon_weight
+    share = 1.0
+    if has_horizon and inside.any():
+        in_sight = mu[zone][inside]
+        spacing = in_sight[-1] - (in_sight[-2] if in_sight.size > 1 else lower)
+        ramp = np.clip(((ring_mu - in_sight[-1]) / spacing - HORIZON_FADE[0]) / (HORIZON_FADE[1] - HORIZON_FADE[0]), 0, 1)
+        share = float(ramp * ramp * (3 - 2 * ramp))             # smooth at both ends, so the curve doesn't kink there
+    nodes = np.r_[mu[zone][inside], ring_mu] if has_horizon else mu[zone][inside]
+
+    # the visibility times each polynomial, integrated over the parts of the zone on either side of the horizon;
+    # below it the visibility ends as the distance to the horizon to the power 3/2, which the square of the
+    # node's distance turns into a polynomial
+    parts = np.unique(np.clip([lower, horizon, top], lower, top))
+
+    def integrate(nodes):
+        """ returns the visibility times the polynomial of each node, integrated over the zone in sight """
+        weight_nodes = np.zeros(nodes.size)
+        for part_lower, part_upper in zip(parts[:-1], parts[1:]):
+            width = part_upper - part_lower
+            points, point_weight = part_lower + width * node, width * node_weight
+            if part_upper == horizon:
+                points, point_weight = part_upper - width * (1 - node)**2, width * 2 * (1 - node) * node_weight
+            visibility = observer.calculate_ring_visibility(points, np.array([alpha]))[0]
+            if past_quarter:
+                basis = evaluate_local_basis(nodes, points, N_LOCAL_RINGS)
+            else:
+                basis = evaluate_lagrange_basis(nodes, points)
+            weight_nodes += (point_weight * visibility) @ basis
+        return weight_nodes
+
+    weight_nodes = integrate(nodes) * share
+    if share < 1.0:
+        without = integrate(np.delete(nodes, -2))
+        weight_nodes[:-2] += (1.0 - share) * without[:-1]
+        weight_nodes[-1] += (1.0 - share) * without[-1]
+    zone_weights[inside] = weight_nodes[:np.count_nonzero(inside)] / seen[inside]
+    if has_horizon:
+        horizon_weight = weight_nodes[-1] / observer.calculate_ring_node_visibility(ring_mu, alpha)[0, 0]
+
+    return zone_weights, horizon_weight
+
+
 def calculate_ring_weights(mu, mu_weight, mu_edges, alpha, horizon_mu=None):
     """
     returns the weights (a, k) that sum the fluxes of the rings at the disk nodes mu (k) into the flux of the day side
@@ -195,73 +265,31 @@ def calculate_ring_weights(mu, mu_weight, mu_edges, alpha, horizon_mu=None):
     keeps mu_weight
     horizon_mu: the mu0 of a ring just inside the horizon for each angle (a), nan for none (place_horizon_rings); the
     polynomials of the zone that the horizon cuts end at it, and the disk's ring next below fades out as it nears it
-    (HORIZON_FADE, a smoothstep): the weights are those with it times its share, plus those without it times the rest
+    (HORIZON_FADE, a smoothstep): the weights are those with it times its share, plus those without it times the rest;
+    over QUARTER_BLEND past 90 deg, the sum of a quarter phase blends into that one by a smoothstep (weigh_zone)
     """
 
     weights, horizon_weights = np.zeros((alpha.size, mu.size)), np.zeros(alpha.size)
-    horizon = np.sin(alpha)
     for lower, upper in zip(mu_edges[:-1], mu_edges[1:]):
         zone = np.flatnonzero((mu > lower) & (mu < upper))
         seen = observer.calculate_ring_node_visibility(mu[zone], alpha)
         node, node_weight = grids.make_gauss_nodes(max(N_WEIGHT_NODES, 2 * zone.size))
         for index in range(alpha.size):
-            past_quarter = alpha[index] > np.pi / 2
-
-            # every ring of the zone seen whole: the nodes' own weights
-            if not past_quarter and horizon[index] <= lower:
-                weights[index, zone] = mu_weight[zone]
-                continue
-
-            # the rings that the observer sees any of, up to top; past a quarter phase, a ring at the horizon is hidden,
-            # so that phase angles that differ by rounding, as 1/12 and 11/12 of an orbit, see the same rings
-            top = min(upper, horizon[index]) if past_quarter else upper
-            limit = top - HORIZON_MARGIN if past_quarter and top == horizon[index] else top
-            inside = (mu[zone] < limit) & (seen[index] > 0)
-
-            # the ring at the horizon, if this zone holds it, and the share of the disk's ring next below it
             ring_mu = np.nan if horizon_mu is None else horizon_mu[index]
-            has_horizon = bool(past_quarter and lower < ring_mu < upper)
-            if has_horizon:
-                inside &= mu[zone] < ring_mu
-            if not (inside.any() or has_horizon):
-                continue
-            share = 1.0
-            if has_horizon and inside.any():
-                in_sight = mu[zone][inside]
-                spacing = in_sight[-1] - (in_sight[-2] if in_sight.size > 1 else lower)
-                ramp = np.clip(((ring_mu - in_sight[-1]) / spacing - HORIZON_FADE[0]) / (HORIZON_FADE[1] - HORIZON_FADE[0]), 0, 1)
-                share = float(ramp * ramp * (3 - 2 * ramp))             # smooth at both ends, so the curve doesn't kink there
-            nodes = np.r_[mu[zone][inside], ring_mu] if has_horizon else mu[zone][inside]
+            weigh = (mu, mu_weight, zone, lower, upper, seen[index], node, node_weight, alpha[index])
 
-            # the visibility times each polynomial, integrated over the parts of the zone on either side of the horizon;
-            # below it the visibility ends as the distance to the horizon to the power 3/2, which the square of the
-            # node's distance turns into a polynomial
-            parts = np.unique(np.clip([lower, horizon[index], top], lower, top))
-
-            def integrate(nodes):
-                """ returns the visibility times the polynomial of each node, integrated over the zone in sight """
-                weight_nodes = np.zeros(nodes.size)
-                for part_lower, part_upper in zip(parts[:-1], parts[1:]):
-                    width = part_upper - part_lower
-                    points, point_weight = part_lower + width * node, width * node_weight
-                    if part_upper == horizon[index]:
-                        points, point_weight = part_upper - width * (1 - node)**2, width * 2 * (1 - node) * node_weight
-                    visibility = observer.calculate_ring_visibility(points, alpha[index:index + 1])[0]
-                    if past_quarter:
-                        basis = evaluate_local_basis(nodes, points, N_LOCAL_RINGS)
-                    else:
-                        basis = evaluate_lagrange_basis(nodes, points)
-                    weight_nodes += (point_weight * visibility) @ basis
-                return weight_nodes
-
-            weight_nodes = integrate(nodes) * share
-            if share < 1.0:
-                without = integrate(np.delete(nodes, -2))
-                weight_nodes[:-2] += (1.0 - share) * without[:-1]
-                weight_nodes[-1] += (1.0 - share) * without[-1]
-            weights[index, zone[inside]] = weight_nodes[:np.count_nonzero(inside)] / seen[index, inside]
-            if has_horizon:
-                horizon_weights[index] = weight_nodes[-1] / observer.calculate_ring_node_visibility(ring_mu, alpha[index])[0, 0]
+            # just past a quarter phase, the sum of a quarter phase blends into the one past it, so that nothing steps at 90 deg
+            past = alpha[index] - np.pi / 2
+            if 0 < past < QUARTER_BLEND:
+                ramp = past / QUARTER_BLEND
+                share = ramp * ramp * (3 - 2 * ramp)
+                before, after = weigh_zone(*weigh, False, np.nan), weigh_zone(*weigh, True, ring_mu)
+                zone_weights, horizon_weight = [(1 - share) * x + share * y for x, y in zip(before, after)]
+            else:
+                zone_weights, horizon_weight = weigh_zone(*weigh, past > 0, ring_mu)
+            weights[index, zone] = zone_weights
+            if np.isfinite(ring_mu) and lower < ring_mu < upper:
+                horizon_weights[index] = horizon_weight
 
     return weights if horizon_mu is None else (weights, horizon_weights)
 
@@ -316,9 +344,15 @@ def solve_horizon_rings(disk, horizon_mu, alpha, lam):
             return disk.solve_rock(ring_mu, phase_index=index)
         return disk.solve_regolith(ring_mu, phase_index=index)
 
+    # one solve for each distinct angle, the eclipse's first, so that it keeps the contributions
     wanted = np.flatnonzero(np.isfinite(horizon_mu))
-    solved = dict(zip(wanted, disk.map_points(solve, wanted)))
-    points = [solved.get(index) for index in range(alpha.size)]
+    first = {}
+    for index in wanted:
+        first.setdefault(float(alpha[index]), index)
+    distinct = sorted(first.values())
+    solved = dict(zip(distinct, disk.map_points(solve, distinct)))
+    points = [solved[first[float(alpha[index])]] if index in wanted else None for index in range(alpha.size)]
+    solved = {index: points[index] for index in wanted}
     F_thermal, F_reflected = np.zeros((alpha.size, lam.size)), np.zeros((alpha.size, lam.size))
     for index, point in solved.items():
         ring = pick_ring_flux(point)

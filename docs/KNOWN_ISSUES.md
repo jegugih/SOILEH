@@ -26,10 +26,10 @@ Near full phase, `lit_sky_fractions = True` (the default) makes a rough planet s
 ## Sintering and melt
 
 - **With internal heat, tested where the starlight is absorbed.** With `T_int` > 0, the column warms toward its bottom by as much as its depth lets it, and that depth is a choice of the grid. So `sinter_test` or `melt_test` = `"column"` then looks down to the depth where a vertical beam of starlight has given up 99% of its heat (`z_tested` in the diagnostics), with the temperature at that depth interpolated; without internal heat it looks at the whole column, as before. A column that is hotter than the threshold only below `z_tested` is warned about and reported (`z_hot`, the shallowest depth above it under the star, and the hottest temperature of the whole column), but not counted. A column too shallow to hold that 99% above its bottom layer gives a warning: raise `z_max_mult`. Melt beneath a solid crust is not modeled.
-- **Past the terminator.** A cap that reaches the terminator goes on into the twilight zone and the night side, wherever those exceed the threshold by the same test; the metadata lists their surfaces (`past_terminator`). The melt there mirrors a point star, as on the day side, so it emits the internal heat alone, and it replaces the surface past the terminator only with internal heat (`T_int` > 0). With `facet_mean = "visible"`, those points are tested by the mean by area, since the star sees none of their facets, and a warning says so.
+- **Past the terminator.** A cap that reaches the terminator goes on into the twilight zone and the night side, wherever those exceed the threshold by the same test; the metadata lists their surfaces (`past_terminator`). The melt there is lit by the part of the stellar disk that is up, as the regolith is (with `soft_shadows`). With `facet_mean = "visible"`, those points are tested by the mean by area, since the star sees none of their facets, and a warning says so.
 - **Tested on the mean of the facets.** A disk point sinters or melts only when the *mean* temperature profile averaged over facets exceeds the threshold. Facets hotter than the mean can exceed it at disk points that stay un-sintered/un-molten.
 - **Surfaces are not mixed** within a disk point: one material per ring of the disk. You could in theory have a sintered layer below an unsintered layer, and this code doesn't do that.
-- **The melt is flat (no roughness), opaque and isothermal.** It mirrors a point star: the glint is on or off, with no finite stellar disk and no roughness. 
+- **The melt is flat (no roughness), opaque and isothermal.** With `soft_shadows` it absorbs the starlight of each source of the stellar disk with that source's Fresnel reflectance, as the regolith is lit, but its glint mirrors a point star: on or off, with no finite stellar disk and no roughness. Its zone of the disk has four times `n_mu` rings, since its points cost almost nothing and its crescent is steep: a molten day side with `n_mu = 7` is within 0.005% of 96 rings up to 175° (with `n_mu` rings it was off by up to 6.5% at 160° and 7% at 175°).
 - **Contributions.** Sintered rock has its own layers, so its emission is counted in `emission_sintered`, not by layer.
 
 
@@ -69,13 +69,18 @@ Near full phase, `lit_sky_fractions = True` (the default) makes a rough planet s
 - **Rings at the horizon.** Past a quarter phase, the polynomials that carry the rings' light across the disk reached
   past the rings in sight, and the phase curve stepped by up to 1.3% wherever the horizon crossed a ring. So each phase
   angle past 90°, other than the thin crescents and 180°, gets one more ring, solved just inside the horizon, which ends
-  the polynomials there; the disk's ring next below fades out as it nears it. On a synthetic planet near 950 K with
+  the polynomials there; the disk's ring next below fades out as it nears it, and over the first 5° past a quarter
+  phase the sum blends in from that of a quarter phase, so that 90° doesn't step. A ring at the horizon is solved once
+  for each distinct angle. On a synthetic planet near 950 K with
   `n_mu = 7`, against 64 rings, the kinks are 20 to 45 times smaller for a smooth surface and 2 to 11 times for an RMS
   slope of 30°, at 2 and 15 µm, and the flux is about as close to a fine disk as before: within 1.0% up to 150° and
   3.5% at 151–170° (0.9% and 3.0% before). The kinks that remain are next to 162°, where a crescent gets rings of its
   own. Each such angle costs one more solve, a third more time for 13 angles from 0 to 180°. A sintered or molten cap
   that the horizon cuts is carried by its rings in sight and its ring at the horizon, and by that ring alone when none
   is in sight; where melt reaches the terminator, a thin crescent keeps the disk's rings and its ring at the horizon.
+- **Night side.** Heated from below, it is `n_mu` rings with their own weights, without the integral of the horizon's
+  cut that the day side has. With `T_int` = 1000 K, `n_mu = 7` is within 0.03% of 64 rings from 60° to 180°, and
+  0.5% off at 30°, where only a sliver of the night side is seen.
 - **Stellar disk and twilight zone.** With `soft_shadows`, the star is 2 × 3 sources and the twilight zone past the
   terminator is 4 rings, whatever `n_mu` is. For a star of angular radius 11° and a smooth surface, the thermal light
   against 16 × 24 sources and 24 rings is within 0.1% up to a phase angle of 90°, −0.7% at 150°, −1% at 170° and +5% at

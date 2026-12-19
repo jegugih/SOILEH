@@ -186,7 +186,33 @@ def test_phase_curve_is_smooth_where_the_horizon_crosses_a_ring(make_params):
     assert np.isfinite(out["phase_curve"]["horizon_mu"]).all()
 
 
+def test_phase_curve_does_not_step_at_a_quarter_phase(make_params):
+    """ just past 90 deg the sum blends in, so angles that rounding puts either side of 90 deg agree """
+
+    curve = run(make_params(n_mu=7, phase_curve_angles=[90.0 - 1e-12, 90.0, 90.0 + 1e-12], return_eclipse=False))["phase_curve"]
+    assert np.allclose(curve["flux_ratio"][0], curve["flux_ratio"][2], rtol=1e-9, atol=0)
+
+
+def test_repeated_angles_share_a_ring_at_the_horizon(make_params):
+    """ an angle asked for twice is solved once at the horizon, and seen the same """
+
+    curve = run(make_params(n_mu=5, phase_curve_angles=[120.0, 120.0], return_eclipse=False))["phase_curve"]
+    assert curve["horizon_points"][0] is curve["horizon_points"][1]
+    assert np.array_equal(curve["flux_ratio"][0], curve["flux_ratio"][1])
+
+
 # ---------------------------------------------------------------- sintering and melt
+def test_twilight_melt_is_lit_by_the_stellar_disk(make_params):
+    """ melt that reaches past the terminator keeps the starlight of the part of the disk that is up: a trace of internal heat changes nothing """
+
+    outs = [run(make_params(roughness_rms=0.0, a=0.004, melt_T=1200.0, T_int=T_int, phase_curve_angles=[90.0], return_eclipse=False))
+            for T_int in (0.0, 20.0)]
+    curves = [out["phase_curve"] for out in outs]
+    assert curves[0]["twilight_points"][0].get("melt", False) and curves[0]["twilight_points"][0]["T"].max() > 1000.0
+    at_15um = np.argmin(np.abs(outs[0]["lam"] - 15.0))                       # where a 23 K night side adds nothing
+    assert curves[1]["flux_ratio_thermal"][0, at_15um] == pytest.approx(curves[0]["flux_ratio_thermal"][0, at_15um], rel=1e-5)
+
+
 def test_melt_ignores_the_depth_of_the_column(make_params):
     """ with internal heat the bottom of the column warms with its depth; what melts depends on the layers the starlight heats """
 

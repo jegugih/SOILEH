@@ -69,7 +69,7 @@ def calculate_sky_albedos(disk, system, dlam):
         return dict(A_s=2 * disk.mu_weight @ F_to_sky / S, A_B=float(2 * disk.mu_weight @ (F_to_sky @ dlam) / system.S_bol),
                     starlight_caught=1.0)
 
-    # horizontal flux of the stellar disk at each point, over S; a point of melt keeps the point star's
+    # horizontal flux of the stellar disk at each point, over S, melt included
     reflected = 2 * disk.mu_weight @ F_to_sky
     caught = 2 * disk.mu_weight @ np.array([point.get("horizontal_flux", mu0) for mu0, point in zip(disk.mu, disk.points)])
     for weight, point in zip(disk.twilight_weight, disk.twilight_points):

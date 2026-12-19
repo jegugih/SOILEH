@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-soileh.py: 1.5D radiative-conductive model of a rough, semi-transparent regolith. Dayside emission and secondary-eclipse
+soileh.py: 2.5D radiative-conductive model of a rough, semi-transparent regolith. Dayside emission and secondary-eclipse
 spectrum of a bare, tidally locked rocky planet, with zero-phase scattering based on the Hapke model, subsurface temperature 
 gradient, internal temperature, surface roughness, and molten patches. 
 

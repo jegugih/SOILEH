@@ -139,19 +139,22 @@ def solve_disk(params, regolith, system, lighting, *, theta_star, sintered=None,
             """
             solves a disk point of the surface with stellar zenith cosine mu0; observed=False leaves out what the
             observers need, for a point that only its temperatures are wanted of; phase_index: the one phase angle
-            that the point is seen from, as a ring at the horizon is (phase_curve.pick_phase_geometry)
+            that the point is seen from, as a ring at the horizon is (phase_curve.pick_phase_geometry), which then
+            keeps only its flux toward that angle, and its contributions if that is the eclipse's
             """
             phases = surface.phases if seen_at_phases and observed else None
-            if phases is not None and phase_index is not None:
+            ring_only = phase_index is not None
+            if phases is not None and ring_only:
                 phases = phase_curve.pick_phase_geometry(phases, phase_index)
             point = disk_point.solve_disk_point(
                 surface.response, facet_grid, mu0, system.S, F_int=system.F_int, rerad=params["rerad"],
                 lateral_conductance=lateral_conductance,
                 backscatter=surface.backscatter, backscatter_zero_phase=surface.backscatter_zero_phase,
                 exit_response=surface.exit_response, phases=phases,
-                return_intensity=seen_at_eclipse and observed,
-                return_albedos=observed,
-                return_contributions=params["return_contributions"] and seen_at_eclipse and observed)
+                return_intensity=seen_at_eclipse and observed and not ring_only,
+                return_albedos=observed and not ring_only,
+                return_contributions=(params["return_contributions"] and seen_at_eclipse and observed
+                                      and (not ring_only or phase_index == 0)))
 
             # the arrays of the solve are gone: without this, the memory that they took stays with the process
             release_memory()
@@ -176,7 +179,7 @@ def solve_disk(params, regolith, system, lighting, *, theta_star, sintered=None,
     if params["sinter_T"] is not None or params["melt_T"] is not None:
         mu, mu_weight, mu_edges, points, sinter, melt = sinter_melt.replace_hot_surface(
             params, regolith.response, mu, mu_weight, points, solve_regolith, solve_sintered, S=system.S, F_int=system.F_int,
-            sintered_response=None if sintered is None else sintered.response, map_points=map_points)
+            sintered_response=None if sintered is None else sintered.response, map_points=map_points, disk_sources=disk_sources)
     solution = DiskSolution(lighting=lighting, facet_grid=facet_grid, solve_regolith=solve_regolith, mu=mu, mu_weight=mu_weight,
                             points=points, mu_edges=mu_edges, sinter=sinter, melt=melt, map_points=map_points, rock=sintered)
 
@@ -189,10 +192,11 @@ def solve_disk(params, regolith, system, lighting, *, theta_star, sintered=None,
 
     def solve_melt(mu0, phase_index=None):
         """
-        solves a point of melt, which mirrors a point star, so that past the terminator it is unlit, as it sees the
-        phases, or the one of phase_index
+        solves a point of melt, lit as the regolith is (by the stellar disk with soft_shadows, also past the terminator),
+        as it sees the phases, or the one of phase_index
         """
-        point = dict(sinter_melt.solve_melt_point(regolith.response, mu0, system.S, system.F_int, params["melt_n"]), melt=True)
+        point = dict(sinter_melt.solve_melt_point(regolith.response, mu0, system.S, system.F_int, params["melt_n"], disk_sources),
+                     melt=True)
         if alpha is not None:
             seen = alpha if phase_index is None else alpha[phase_index:phase_index + 1]
             point["ring_flux"] = (phase_curve.calculate_melt_ring_flux(point, mu0, seen, params["melt_n"], regolith.response.lam),
@@ -207,7 +211,7 @@ def solve_disk(params, regolith, system, lighting, *, theta_star, sintered=None,
         def solve_past_terminator(mu0):
             """ solves a point past the terminator, of the surface that the caps leave there """
             return sinter_melt.solve_past_terminator(params, mu0, sinter, melt, solve_regolith, solve_sintered, solve_melt,
-                                                     layers=layers, rock_layers=rock_layers, F_int=system.F_int)
+                                                     layers=layers, rock_layers=rock_layers)
 
         solution.solve_past_terminator = solve_past_terminator
     else:

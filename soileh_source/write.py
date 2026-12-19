@@ -33,7 +33,8 @@ def make_melt_summary(melt):
 
     return (f"melt_T = {melt['T_solidus']:g} K ({melt['test']}), melt_n = {melt['n']:g}: dayside share of {surface} above it "
             f"{melt['f_surface']:.3f} at the surface, {melt['f_column']:.3f} anywhere above {1e6 * melt['z_tested']:.3g} um; "
-            f"{melt['f_replaced']:.3f} {action}, {melt['f_liquid']:.3f} still liquid; glint = {melt.get('glint', False)}")
+            f"{melt['f_replaced']:.3f} {action}, {melt['f_liquid']:.3f} still liquid"
+            + (f"; glint at the eclipse = {melt['glint']}" if "glint" in melt else ""))
 
 
 def make_sinter_summary(params, sinter, out=None):
@@ -46,7 +47,8 @@ def make_sinter_summary(params, sinter, out=None):
 
     return (f"sinter_T = {sinter['T_sinter']:g} K ({sinter['test']}): dayside share of loose regolith above it "
             f"{sinter['f_above']:.3f} (mu0 > {sinter['mu_edge']:.4f}), {sinter['f_sintered']:.3f} sintered rock of {optics}, "
-            f"k_cond = {rock['k_cond']:g} W/m/K, roughness_rms = {rock['roughness_rms']:g} deg, "
+            f"k_cond = {(rock['k_cond'] if out is None or out.get('sintered_response') is None else out['sintered_response'].k_cond):g} W/m/K, "
+            f"roughness_rms = {rock['roughness_rms']:g} deg, "
             f"roughness_length = {rock['roughness_length']} m"
             + (f"; tested above {1e6 * sinter['z_tested']:.3g} um" if sinter["test"] == "column" else "; top layer tested"))
 
@@ -92,7 +94,7 @@ def make_header(params, out, solution):
         optics = f"those of a response passed without a check (sha256 {hash_optics(out['response'])[:12]}), not optics_file"
     header = (f"optics = {optics}{weathered}; star = {params['stellar_file']}; "
               f"Rstar = {params['Rstar']} R_sun, Rp = {params['Rp']} R_earth, "
-              f"a = {params['a']} AU, k_cond = {params['k_cond']} W/m/K, T_int = {params['T_int']} K, "
+              f"a = {params['a']} AU, k_cond = {out['response'].k_cond:g} W/m/K, T_int = {params['T_int']} K, "
               f"roughness_rms = {params['roughness_rms']} deg one-directional (total {facets.convert_rms_to_total(params['roughness_rms']):.2f} deg), "
               f"roughness_length = {params['roughness_length']} m, rerad = {params['rerad']}, "
               f"n_mu = {params['n_mu']}, n_theta = {params['n_theta']}, n_phi = {params['n_phi']}; ")
