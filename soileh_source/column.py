@@ -12,6 +12,7 @@ suffixes: _lay at layer centers, _int at layer interfaces
 
 import warnings
 from dataclasses import dataclass
+from typing import Optional
 
 import numpy as np
 
@@ -21,6 +22,9 @@ from soileh_source.scattering import MAX_OMEGA, pick_single_scattering
 
 # heating table
 T_TABLE_MIN, T_TABLE_MAX = 15.0, 4000.0         # temperatures covered, in K
+
+# Planck function tabulated in temperature, for the light that the facets exchange (RegolithResponse.sum_thermal_flux)
+N_PLANCK_T = 1000                               # temperatures in it, over the range of the heating table
 
 # depth grid
 N_BISECTIONS = 200                              # steps of the bisection for the growth factor of the layers
@@ -145,6 +149,42 @@ class ExitResponse:
     scattered_per_E: np.ndarray
 
 
+@dataclass
+class UniformBeam:
+    """
+    what starlight S does in a column whose optical depths are the same at every wavelength, where the beam's flux at
+    the interfaces is S (l) times one profile in depth, and its source B_eq (l, j, n) is spectrum (l) times a profile
+    (j, n) (RegolithResponse.build_uniform_beam)
+        spectrum    omega S / [4 pi (1 - omega)], (l)
+        heating     flux that layer i absorbs per unit profile in layer j [W m^-2], (i, j)
+        power       S summed over wavelength [W m^-2]
+    """
+
+    spectrum: np.ndarray
+    heating: np.ndarray
+    power: float
+
+
+@dataclass
+class BeamSource:
+    """
+    the equivalent source B_eq (l, j, n) of the direct beam in lit columns: the array itself (full), or where the optical
+    depths are the same at every wavelength its two factors, spectrum (l) and profile (j, n), without the array
+    """
+
+    full: Optional[np.ndarray] = None
+    spectrum: Optional[np.ndarray] = None
+    profile: Optional[np.ndarray] = None
+
+    def expand(self):
+        """ returns B_eq as one array (l, j, n) """
+
+        if self.full is not None:
+            return self.full
+
+        return self.spectrum[:, None, None] * self.profile
+
+
 class RegolithResponse:
     """
     stores the linear radiative response of a column: the fluxes and the heating per unit source, and the heating
@@ -174,6 +214,7 @@ class RegolithResponse:
         else:
             absorption_per_B = self.calculate_source_responses()
         self.tabulate_heating(absorption_per_B, n_T)
+        self.tabulate_planck()
         self.build_conduction_matrix(k_cond)
 
     # ------------------------------------------------------------ setup
@@ -198,6 +239,9 @@ class RegolithResponse:
 
         self.delta_tau = self.dz[None, :] / (delta_star * pc.MICRON)[:, None]
         self.tau_int = np.concatenate([np.zeros((self.lam.size, 1)), np.cumsum(self.delta_tau, 1)], 1)
+
+        # one extinction length at every wavelength: the direct beam and the E3 integrals are then worked out once
+        self.uniform_depths = bool(np.all(self.tau_int == self.tau_int[0]))
 
     def check_depth(self):
         """
@@ -364,9 +408,12 @@ class RegolithResponse:
             block = slice(first, first + n_block)
             tau, dtau, omega = self.tau_int[block], self.delta_tau[block], self.omega[block, None]
 
-            # E3 of the optical distance between interfaces a and b, straight and by way of the mirror at the bottom, (l, a, b)
-            straight = expn(3, np.abs(tau[:, :, None] - tau[:, None, :]))
-            mirrored = expn(3, 2 * tau[:, -1:, None] - tau[:, :, None] - tau[:, None, :])
+            # E3 of the optical distance between interfaces a and b, straight and by way of the mirror at the bottom, (l, a, b);
+            # where the optical depths are the same at every wavelength, those of one stand for all
+            distance = tau[:1] if self.uniform_depths else tau
+            shape = (tau.shape[0], N + 1, N + 1)
+            straight = np.broadcast_to(expn(3, np.abs(distance[:, :, None] - distance[:, None, :])), shape)
+            mirrored = np.broadcast_to(expn(3, 2 * distance[:, -1:, None] - distance[:, :, None] - distance[:, None, :]), shape)
 
             # mean intensity in each layer per unit source in each layer, and per unit diffuse flux E from above
             Lambda = (combine(straight) - combine(mirrored)) / (2 * dtau[:, :, None]) + identity
@@ -419,6 +466,13 @@ class RegolithResponse:
             self.heating_table[j] = (absorption_by_source[j] @ B).T
             self.heating_slope_table[j] = (absorption_by_source[j] @ dB_dT).T
 
+    def tabulate_planck(self):
+        """ tabulates the Planck function and its slope in temperature, (T, l) each, for sum_thermal_flux """
+
+        self.planck_T = np.geomspace(T_TABLE_MIN, T_TABLE_MAX, N_PLANCK_T)
+        B, dB_dT = planck.calculate_planck_and_derivative(self.lam, self.planck_T)
+        self.planck_table, self.planck_slope_table = np.ascontiguousarray(B.T), np.ascontiguousarray(dB_dT.T)
+
     def build_conduction_matrix(self, k_cond):
         """ builds K_cond [W m^-2 K^-1], so that K_cond T is the conductive heating of the layers; k_cond [W m^-1 K^-1] """
 
@@ -452,6 +506,55 @@ class RegolithResponse:
         bottom_leak = np.sum(F_beam[:, -1, :] * self.dlam[:, None], 0)
 
         return B_eq, heating, U_top, bottom_leak
+
+    def build_uniform_beam(self, S):
+        """
+        returns the UniformBeam of starlight S, for a column whose optical depths are the same at every wavelength
+        (uniform_depths); it depends on S and the response alone, so the disk points of a run share it
+        """
+
+        N = self.n_layers
+        spectrum = self.omega / (4 * np.pi * self.one_minus_omega) * S
+        heating = np.einsum("ilj,l->ij", self.heating_matrix.reshape(N, self.lam.size, N), spectrum)
+
+        return UniformBeam(spectrum=spectrum, heating=heating, power=float(S @ self.dlam))
+
+    def calculate_beam_attenuation(self, cos_incidence, beam_weights=None):
+        """
+        returns the direct flux at the interfaces of lit columns per unit starlight, (i + 1, n), the same at every
+        wavelength: sum over a column's beams of weight mu_inc exp(-tau / mu_inc); needs uniform_depths
+        arguments as calculate_beam_response
+        """
+
+        tau = self.tau_int[0]
+        if beam_weights is None:
+            return cos_incidence * np.exp(-tau[:, None] / cos_incidence)
+
+        # a beam without weight is left out, whatever its cosine
+        used = beam_weights != 0
+        cosine = np.where(used, cos_incidence, 1.0)
+
+        return np.einsum("nb,nbi->in", np.where(used, beam_weights * cosine, 0.0), np.exp(-tau / cosine[:, :, None]))
+
+    def calculate_uniform_beam_response(self, cos_incidence, uniform_beam, beam_weights=None):
+        """
+        returns what the direct beam does in lit columns whose optical depths are the same at every wavelength, as
+        calculate_beam_response does without building anything by wavelength, layer and column: the profile (j, n) of
+        the BeamSource whose spectrum is uniform_beam's, the absorbed flux per layer (i, n), the flux scattered out of
+        the top (l, n) and the flux lost through the bottom (n)
+        uniform_beam: build_uniform_beam of the starlight; other arguments as calculate_beam_response
+        """
+
+        # direct flux at the interfaces over S, and what each layer removes from it
+        attenuation = self.calculate_beam_attenuation(cos_incidence, beam_weights)
+        removed = attenuation[:-1] - attenuation[1:]
+
+        profile = removed / self.delta_tau[0][:, None]
+        heating = uniform_beam.heating @ profile + uniform_beam.power * removed
+        U_top = uniform_beam.spectrum[:, None] * (self.U_top_per_B @ profile)
+        bottom_leak = uniform_beam.power * attenuation[-1]
+
+        return profile, heating, U_top, bottom_leak
 
     def calculate_beam_flux(self, cos_incidence, S, beam_weights=None):
         """ returns the direct flux of the beam S at the interfaces of lit columns (l, i + 1, n); arguments as calculate_beam_response """
@@ -490,6 +593,39 @@ class RegolithResponse:
         """ returns the upward flux at the top (l, n) of columns with sources B (l, j, n) """
 
         return (self.U_top_per_B[:, None, :] @ B)[:, 0, :]
+
+    def sum_thermal_flux(self, T_lay, weight):
+        """
+        returns the thermal flux out of the tops of columns at temperatures T_lay (j, n), summed over the columns with
+        weight (n): calculate_thermal_flux(B(T_lay)) @ weight, (l), with the Planck function interpolated in temperature
+        from its table by cubic Hermite polynomials, as interpolate_heating does for the heating, so that nothing is
+        built by wavelength, layer and column; temperatures beyond the table take its ends, and a sum that the
+        interpolation leaves below zero, far out in the Wien tail, is zero
+        """
+
+        # position t in [0, 1] between the two nearest temperatures of the table
+        table_T = self.planck_T
+        T = np.clip(T_lay, table_T[0], table_T[-1])
+        k = np.clip((np.log(T / table_T[0]) / np.log(table_T[1] / table_T[0])).astype(int), 0, table_T.size - 2)
+        dT = table_T[k + 1] - table_T[k]
+        t = (T - table_T[k]) / dT
+
+        # the four Hermite polynomials of every column, weighted and added up by layer and table temperature, (j, T),
+        # over the table temperatures that the columns reach
+        first, n_used = k.min(), k.max() - k.min() + 2
+        index = (np.arange(self.n_layers)[:, None] * n_used + (k - first)).ravel()
+
+        def add_up(offset, polynomial):
+            """ returns the weighted sum over columns of a polynomial (j, n) at the table temperature k + offset, (j, T) """
+            return np.bincount(index + offset, weights=(weight * polynomial).ravel(),
+                               minlength=self.n_layers * n_used).reshape(self.n_layers, n_used)
+
+        of_values = add_up(0, (1 + 2 * t) * (1 - t)**2) + add_up(1, t**2 * (3 - 2 * t))
+        of_slopes = add_up(0, t * (1 - t)**2 * dT) + add_up(1, t**2 * (t - 1) * dT)
+        used = slice(first, first + n_used)
+        B_sum = of_values @ self.planck_table[used] + of_slopes @ self.planck_slope_table[used]          # (j, l)
+
+        return np.maximum(np.einsum("lj,jl->l", self.U_top_per_B, B_sum), 0.0)
 
     def interpolate_heating(self, T_lay):
         """

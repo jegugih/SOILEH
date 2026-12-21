@@ -102,6 +102,74 @@ def test_scaling_the_column_changes_nothing(make_params):
     assert np.allclose(one["depth"], three["depth"], rtol=1e-9, atol=0)
 
 
+# ---------------------------------------------------------------- shortcuts that must change nothing
+ONE_DEPTH = [[0.1, 0.7, 60.0], [2.0, 0.7, 60.0], [5.0, 0.1, 60.0], [250.0, 0.1, 60.0]]      # one extinction length
+
+
+@pytest.mark.parametrize("soft_shadows", [True, False])
+def test_one_extinction_length_changes_nothing(make_params, soft_shadows):
+    """ with one extinction length at every wavelength the beam is worked out once for all of them, to the same result """
+
+    # the same optics but for one extinction length that differs by rounding, which takes the general path
+    nearly_one_depth = ONE_DEPTH[:-1] + [[250.0, 0.1, 60.0 * (1 + 1e-13)]]
+    common = dict(soft_shadows=soft_shadows, phase_curve_angles=[60.0, 120.0], exact_angles=True)
+    one, nearly = run(make_params(ONE_DEPTH, **common)), run(make_params(nearly_one_depth, **common))
+    assert one["response"].uniform_depths and not nearly["response"].uniform_depths
+    for name in ("depth", "depth_thermal", "depth_reflected", "A_g"):
+        assert np.allclose(one[name], nearly[name], rtol=1e-9, atol=0, equal_nan=True), name
+    assert np.allclose(one["phase_curve"]["flux_ratio"], nearly["phase_curve"]["flux_ratio"], rtol=1e-9, atol=0)
+    assert one["A_B"] == pytest.approx(nearly["A_B"], rel=1e-11)
+    for point, other in zip(one["disk_points"], nearly["disk_points"]):
+        assert np.allclose(point["T"], other["T"], rtol=1e-9, atol=0)
+        assert point["energy_ratio"] == pytest.approx(other["energy_ratio"], rel=1e-9)
+        assert point["bottom_leak"] == pytest.approx(other["bottom_leak"], rel=1e-7, abs=1e-30)
+
+
+@pytest.mark.parametrize("soft_shadows", [True, False])
+@pytest.mark.parametrize("rows, z_max_mult", [(ONE_DEPTH, 10.0), (None, 40.0)])
+def test_single_scattering_needs_no_table(make_params, monkeypatch, soft_shadows, rows, z_max_mult):
+    """ with one optical depth, or with columns thick at every wavelength, the single scattering seen is summed without its table """
+
+    params = make_params(rows, soft_shadows=soft_shadows, z_max_mult=z_max_mult, phase_curve_angles=[60.0, 120.0])
+    tabulate, tables = soileh.observer.tabulate_single_scattering, []
+
+    def count_tables(*arguments, **options):
+        tables.append(1)
+        return tabulate(*arguments, **options)
+
+    monkeypatch.setattr(soileh.observer, "tabulate_single_scattering", count_tables)
+    short = run(params)
+    assert not tables
+
+    # the same run with the shortcut off: every lit point builds its table
+    monkeypatch.setattr(soileh.observer, "sum_seen_single_scattering", lambda *arguments: None)
+    by_table = run(params)
+    assert tables
+    assert np.allclose(short["depth_reflected"], by_table["depth_reflected"], rtol=1e-12, atol=0)
+    assert np.allclose(short["phase_curve"]["flux_ratio_reflected"], by_table["phase_curve"]["flux_ratio_reflected"], rtol=1e-12, atol=0)
+
+
+def test_tabulated_planck_function_gives_the_facets_light(make_params):
+    """ the thermal flux that the facets exchange, from the Planck function tabulated in temperature, is that of the Planck function """
+
+    response = run(make_params())["response"]
+    generator = np.random.default_rng(1)
+    T, weight = generator.uniform(150.0, 1500.0, (response.n_layers, 30)), generator.uniform(0.0, 1.0, 30)
+    exact = response.calculate_thermal_flux(soileh.planck.calculate_planck(response.lam, T)) @ weight
+    tabulated = response.sum_thermal_flux(T, weight)
+    assert np.sum(np.abs(tabulated - exact) * response.dlam) < 1e-9 * np.sum(exact * response.dlam)
+    for floor, tolerance in ((1e-2, 1e-7), (1e-6, 1e-5)):                   # least accurate far out in the Wien tail
+        bright = exact > floor * exact.max()
+        assert np.allclose(tabulated[bright], exact[bright], rtol=tolerance, atol=0), floor
+
+    # one temperature for all, and temperatures beyond the table, which take its ends
+    T_min, T_max = soileh.column.T_TABLE_MIN, soileh.column.T_TABLE_MAX
+    even = response.calculate_thermal_flux(soileh.planck.calculate_planck(response.lam, np.full_like(T, 300.0))) @ weight
+    assert np.sum(np.abs(response.sum_thermal_flux(np.full_like(T, 300.0), weight) - even) * response.dlam) < 1e-9 * np.sum(even * response.dlam)
+    assert np.array_equal(response.sum_thermal_flux(np.full_like(T, 5.0), weight), response.sum_thermal_flux(np.full_like(T, T_min), weight))
+    assert np.array_equal(response.sum_thermal_flux(np.full_like(T, 5000.0), weight), response.sum_thermal_flux(np.full_like(T, T_max), weight))
+
+
 # ---------------------------------------------------------------- roughness and conduction between facets
 def test_roughness_beams_and_conduction_evens_it_out(make_params):
     """ a rough surface is brighter toward the star; the closer its crests, the less of that is left, in rock more than in powder """

@@ -10,6 +10,7 @@ from typing import Optional
 
 import numpy as np
 
+from soileh_source import column
 from soileh_source import contribution
 from soileh_source import facets
 from soileh_source import lateral
@@ -70,23 +71,35 @@ class RadiationPool:
 
 
 # ---------------------------------------------------------------- the starlight
-def calculate_point_beam(response, columns, S, *, backscatter=None, exit_response=None, views=None, seen_along_incidence=False):
+def calculate_point_beam(response, columns, S, *, backscatter=None, exit_response=None, views=None, seen_along_incidence=False,
+                         uniform_beam=None):
     """
     returns what the starlight does at a disk point whatever its temperatures, as a BeamSolution; worked out once, it
     serves the temperature solve and every observer of the point
     columns: its facets.FacetColumns; views: who looks through the exit nodes of exit_response (observer.build_point_views)
     seen_along_incidence: somebody looks back along each lit column's incidence, in line with a point star
+    uniform_beam: response.build_uniform_beam(S), which the points of a disk share, where the response has uniform_depths;
+    None builds it here
     """
 
     cos_incidence, beam_weights = facets.pick_beams(columns)
-    B_eq, heating, U_top, bottom_leak = response.calculate_beam_response(cos_incidence, S, beam_weights)
+
+    # one extinction length at every wavelength: the beam in two factors, without arrays by wavelength, layer and column
+    if response.uniform_depths:
+        if uniform_beam is None:
+            uniform_beam = response.build_uniform_beam(S)
+        profile, heating, U_top, bottom_leak = response.calculate_uniform_beam_response(cos_incidence, uniform_beam, beam_weights)
+        source = column.BeamSource(spectrum=uniform_beam.spectrum, profile=profile)
+    else:
+        B_eq, heating, U_top, bottom_leak = response.calculate_beam_response(cos_incidence, S, beam_weights)
+        source = column.BeamSource(full=B_eq)
 
     emergent = None
     if seen_along_incidence:
-        emergent = response.calculate_emergent_beam(cos_incidence, B_eq, backscatter)
+        emergent = response.calculate_emergent_beam(cos_incidence, source.expand(), backscatter)
     observed_flux = {}
     if views:
-        observed_flux = observer.sum_seen_beam(response, exit_response, columns, views, S, backscatter=backscatter, B_eq=B_eq)
+        observed_flux = observer.sum_seen_beam(response, exit_response, columns, views, S, backscatter=backscatter, source=source)
 
     return BeamSolution(heating=heating, U_top=U_top, bottom_leak=bottom_leak, emergent=emergent, observed_flux=observed_flux)
 
@@ -146,8 +159,8 @@ def update_thermal_pool(response, pool, T_lay, lateral_gain=None):
         pool.power = pool.power_radiative + np.sum(pool.weight * lateral_gain) / pool.weight.sum() / (1.0 - pool.beta)
         pool.power_thermal = max(pool.power - np.sum(pool.U_stellar * response.dlam), 0.0)
 
-    B = planck.calculate_planck(response.lam, T_lay)
-    U_thermal = response.calculate_thermal_flux(B) @ pool.weight / pool.weight.sum() / pool.reflection_sum
+    # the columns' thermal flux, with the Planck function from its table: no array by wavelength, layer and column
+    U_thermal = response.sum_thermal_flux(T_lay, pool.weight) / pool.weight.sum() / pool.reflection_sum
     U_thermal *= pool.power_thermal / np.sum(U_thermal * response.dlam)
 
     change = np.sum(np.abs(U_thermal - pool.U_thermal) * response.dlam) / pool.power
@@ -259,7 +272,8 @@ def observe_through_exit_nodes(exit_response, point, view_weights, emission, *, 
 
 # ---------------------------------------------------------------- one disk point
 def solve_disk_point(response, facet_grid, mu0, S, *, F_int=0.0, rerad=True, lateral_conductance=None, backscatter=None,
-                     backscatter_zero_phase=None, exit_response=None, phases=None, return_intensity=True, return_albedos=False, return_contributions=False):
+                     backscatter_zero_phase=None, exit_response=None, phases=None, return_intensity=True, return_albedos=False, return_contributions=False,
+                     uniform_beam=None):
     """
     solves one disk point and returns it as a dict: its columns (the fields of facets.FacetColumns, and "columns"
     itself), their temperatures T (i, n), the pool's spectra, the energy balance, the convergence, and area_ratio, the
@@ -271,6 +285,7 @@ def solve_disk_point(response, facet_grid, mu0, S, *, F_int=0.0, rerad=True, lat
     exit_response: response.calculate_exit_response(observer.make_exit_nodes()), needed under a stellar disk and for phases
     phases: a phase_curve.PhaseGeometry; adds ring_flux, the thermal and the reflected flux of the ring at mu0 toward
     each phase angle, (a, l) each
+    uniform_beam: response.build_uniform_beam(S), which the points of a disk share (calculate_point_beam)
     return_intensity: adds I_thermal and I_reflected (l), what an observer in line with the star sees, at zero phase
     return_albedos: adds F_reflected_to_sky (l)
     return_contributions: adds where starlight is absorbed and which layers emit the thermal light seen at the first phase
@@ -288,7 +303,7 @@ def solve_disk_point(response, facet_grid, mu0, S, *, F_int=0.0, rerad=True, lat
 
     # what the starlight does here, once for the temperatures and for every observer
     beam = calculate_point_beam(response, columns, S, backscatter=backscatter, exit_response=exit_response, views=views,
-                                seen_along_incidence=return_intensity and not columns.has_beams)
+                                seen_along_incidence=return_intensity and not columns.has_beams, uniform_beam=uniform_beam)
 
     # what heats each layer whatever the pool does: the beam, and at the bottom the interior
     heating_fixed = spread_over_columns(columns, beam.heating)

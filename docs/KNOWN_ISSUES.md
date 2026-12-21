@@ -88,7 +88,19 @@ Near full phase, `lit_sky_fractions = True` (the default) makes a rough planet s
   2.5% too faint at 170°. The numbers are `N_DISK_RADII` and `N_DISK_ANGLES` in `stellar_disk.py` and
   `N_TWILIGHT_RINGS` in `disk.py`, not parameters.
 - **Memory.** A column response keeps two arrays of 8 `n_lam` `n_layers`² bytes. Building it takes 5.9 GiB for 1,600
-  wavelengths and 320 layers, and 0.7 GiB for 80 layers, with either solver. Each disk point being solved holds about
-  0.7 GB more for a moment (1,600 wavelengths, 80 layers, 8 × 8 facets), so `n_threads` points at once hold that many
-  times as much. After each point the memory that the C allocator kept is handed back to the system (macOS and Linux),
-  which took a run on one thread from 5.8 to 2.4 GB.
+  wavelengths and 320 layers, and 0.7 GiB for 80 layers, with either solver. A run of 1,600 wavelengths, 80 layers and
+  8 × 8 facets peaks at 0.9 GB on one thread and 1.9 GB on seven, where the extinction length δ\* is the same at every
+  wavelength. Where it is not, each disk point being solved holds about 0.5 GB more for a moment, so `n_threads` points
+  at once hold that many times as much (2.5 GB on one thread, 5.2 GB on seven). After each point the memory that the C allocator
+  kept is handed back to the system (macOS and Linux).
+- **Speed, and one extinction length.** With the same δ\* at every wavelength, the starlight's attenuation in the
+  columns and the E3 integrals of the exact-angle response are worked out once for all wavelengths, which makes a run
+  about three times faster than with a δ\* that varies (2.7 s against 8.1 s for the run above, on one thread). The
+  results are the same to rounding.
+- **Light between facets from a table.** The thermal light that the facets exchange takes the Planck function from a
+  table of 1,000 temperatures between 15 and 4000 K, by cubic interpolation, as the heating of the layers does. Its
+  spectrum is within 5 × 10⁻⁸ of the Planck function's where it is above 1% of its peak and within 9 × 10⁻⁷ above
+  10⁻⁶ of it, toward short wavelengths; an eclipse depth moves by 2 × 10⁻¹¹ and a temperature by 10⁻⁹ K. On a
+  wavelength grid that ends short of the thermal peak of the coldest facets, their share of that light is less
+  accurate (10⁻⁶ of its power at 100 K on a grid that ends at 5 µm). What the
+  observer sees of the columns' own emission uses the Planck function itself.

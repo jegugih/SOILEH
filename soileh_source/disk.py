@@ -135,6 +135,9 @@ def solve_disk(params, regolith, system, lighting, *, theta_star, sintered=None,
         lateral_conductance = lateral.calculate_lateral_conductance(surface.response.z_int, surface.response.k_cond,
                                                                     surface.roughness_length if surface.rms > 0 else None)
 
+        # with one extinction length at every wavelength, what the starlight does in a column, once for all points
+        uniform_beam = surface.response.build_uniform_beam(system.S) if surface.response.uniform_depths else None
+
         def solve(mu0, observed=True, phase_index=None):
             """
             solves a disk point of the surface with stellar zenith cosine mu0; observed=False leaves out what the
@@ -154,7 +157,8 @@ def solve_disk(params, regolith, system, lighting, *, theta_star, sintered=None,
                 return_intensity=seen_at_eclipse and observed and not ring_only,
                 return_albedos=observed and not ring_only,
                 return_contributions=(params["return_contributions"] and seen_at_eclipse and observed
-                                      and (not ring_only or phase_index == 0)))
+                                      and (not ring_only or phase_index == 0)),
+                uniform_beam=uniform_beam)
 
             # the arrays of the solve are gone: without this, the memory that they took stays with the process
             release_memory()

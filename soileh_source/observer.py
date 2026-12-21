@@ -266,22 +266,89 @@ def sum_seen_pool(view_weights, exchange_fraction, scattered_per_E, U_pool):
 
 
 # ---------------------------------------------------------------- flux of one disk point
-def sum_seen_beam(response, exit_response, columns, views, S, *, backscatter, B_eq):
+def sum_seen_source(exit_response, source, seen):
+    """
+    returns the flux seen of the beam's multiple scattering through view weights seen (a, n_lit, e), (a, l), for a
+    column.BeamSource in two factors: summed over columns before wavelengths, without the intensities of every column
+    at the exit nodes
+    """
+
+    # the profile as the observers see it, (a, e, j), then the sum over exit nodes and layers at each wavelength
+    n_lam = exit_response.scattered_per_B.shape[0]
+    seen_profile = seen.transpose(0, 2, 1) @ source.profile.T
+
+    return (exit_response.scattered_per_B.reshape(n_lam, -1) @ seen_profile.reshape(seen.shape[0], -1).T).T * source.spectrum
+
+
+def sum_seen_single_scattering(response, cos_incidence, S, backscatter, beam_weights, seen):
+    """
+    returns the flux seen of the exact single scattering out of the beam (tabulate_single_scattering) through view
+    weights seen (a, n_lit, e), (a, l), without its table, where that is a spectrum times a factor of the geometry:
+    with one optical depth at every wavelength, or with columns so thick at every wavelength that the intercepted
+    fraction is 1 to rounding; None otherwise
+    """
+
+    # one beam per column for a point star
+    if beam_weights is None:
+        cos_incidence, beam_weights = cos_incidence[:, None], np.ones((cos_incidence.size, 1))
+    used = beam_weights != 0
+    if not used.any():
+        return np.zeros((seen.shape[0], response.lam.size))
+    cosine = np.where(used, cos_incidence, 1.0)
+
+    # true albedo and optical depth behind the scaled ones, and N_S of each beam, (l, n beams) or 1
+    omega, tau, normalization = scattering.pick_single_scattering(response.omega, response.tau_int[:, -1], backscatter, cosine.ravel())
+    tau = np.broadcast_to(tau, response.lam.shape)
+    mu = make_exit_nodes()
+    one_depth = bool(np.all(tau == tau[0]))
+    if not one_depth and tau.min() * (1 / cosine[used].max() + 1 / mu.max()) < THICK_EXPONENT:
+        return None
+
+    # mu_inc / (mu_inc + mu) of each beam at the exit nodes, (n, beams, e), times the fraction of the path that the
+    # column intercepts, which is 1 where it is thick
+    geometry = np.where(used, beam_weights, 0.0)[:, :, None] * cosine[:, :, None] / (cosine[:, :, None] + mu)
+    if one_depth:
+        exponent = tau[0] * (1 / cosine[:, :, None] + 1 / mu)
+        geometry = geometry * np.where(exponent < THICK_EXPONENT, -np.expm1(-exponent), 1.0)
+
+    # what the observers see of each beam, (a, n beams), then the sum over the beams at each wavelength
+    seen_beams = np.einsum("ane,nbe->anb", seen, geometry).reshape(seen.shape[0], -1)
+    prefactor = omega * S / (4 * np.pi)
+    if np.ndim(normalization) == 0:
+        return np.outer(seen_beams.sum(axis=1), prefactor / normalization)
+
+    return (seen_beams @ (1.0 / normalization).T) * prefactor
+
+
+def sum_seen_beam(response, exit_response, columns, views, S, *, backscatter, source):
     """
     returns the flux of the starlight that the lit columns scatter out of the beam toward each of views, as a dict of
     the multiple and the single scattering for a phase function of 1, (a, l) each; it doesn't depend on the temperatures
-    views: from build_point_views; B_eq: the equivalent source of the beam in the lit columns (l, j, n_lit)
+    views: from build_point_views; source: the column.BeamSource of the beam in the lit columns
     """
 
     lit = columns.lit
     cos_incidence, beam_weights = facets.pick_beams(columns)
 
-    # intensities of the lit columns at the exit nodes, (l, n_lit, e) each
-    multiple = B_eq.transpose(0, 2, 1) @ exit_response.scattered_per_B.transpose(0, 2, 1)
-    single = tabulate_single_scattering(response, cos_incidence, S, backscatter, beam_weights)
+    # a source kept as one array: the intensities of the lit columns at the exit nodes, (l, n_lit, e), once for all views
+    multiple_table = None
+    if source.full is not None:
+        multiple_table = source.full.transpose(0, 2, 1) @ exit_response.scattered_per_B.transpose(0, 2, 1)
 
-    return {name: (sum_seen_flux(view_weights[:, lit], multiple), sum_seen_flux(view_weights[:, lit], single))
-            for name, view_weights in views.items()}
+    seen_flux, single_table = {}, None
+    for name, view_weights in views.items():
+        seen = view_weights[:, lit]
+        multiple = sum_seen_source(exit_response, source, seen) if multiple_table is None else sum_seen_flux(seen, multiple_table)
+
+        # the single scattering in two factors, or from its table at the exit nodes, (l, n_lit, e), once for all views
+        single = sum_seen_single_scattering(response, cos_incidence, S, backscatter, beam_weights, seen)
+        if single is None:
+            if single_table is None:
+                single_table = tabulate_single_scattering(response, cos_incidence, S, backscatter, beam_weights)
+            single = sum_seen_flux(seen, single_table)
+        seen_flux[name] = (multiple, single)
+
+    return seen_flux
 
 
 def calculate_seen_flux(exit_response, point, view_weights, emission, *, observed_beam, phase_averages=None):
