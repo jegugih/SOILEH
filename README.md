@@ -131,7 +131,7 @@ $$
 $$
 
 - **Single-scattering albedo** is the probability of scattering at an interaction. Laboratory hemispherical reflectance requires a radiative-transfer inversion before it can be used in column 2.
-- **Extinction length** sets vertical optical depth through $`\tau=z/\delta^*`$. If you have the absorption length of the same medium, use $`\delta^*=(1-\omega^*)\,\delta_{\rm abs}`$ for nonzero absorption. Reflectance alone generally leaves this physical length unconstrained.
+- **Extinction length** sets vertical optical depth through $`\tau=z/\delta^*`$. If you have the absorption length of the same medium, use $`\delta^*=(1-\omega^*)\,\delta_{\rm abs}`$ for nonzero absorption. Reflectance alone generally leaves this physical length unconstrained (FYI, if you ask your favorite AI to model this, it will suggest at least a couple methods that are dead wrong). 
 
 SOILEH interpolates ω* linearly in wavelength and δ* in log–log space. Outside the table it holds the nearest endpoint value and issues a warning. Make sure to check the effect of extrapolation on both absorbed starlight and emitted power.
 
@@ -165,7 +165,7 @@ Start with a copy of [`soileh.PARAMS`](soileh_source/parameters.py), which conta
 
 ### Eclipse and phase geometry
 
-The eclipse spectrum uses a dayside view with the thermal emission and reflected-light phase correction evaluated at **first contact** by default, because you don't see the planet near zero phase if it is eclipsing (well, unless it's grazing... but then why would anyone observe it?). Set `eclipse_phase_angle=0` for exactly zero phase, especially if you are comparing to other models that assume a uniform dayside. To see the planet at several phases, use the phase curve. Phase angles are in degrees, with 0° at full phase (eclipse) and 180° at new phase (transit), while orbital phases are unitless with 0.5 at eclipse and 0 at transit. 
+The eclipse spectrum uses a dayside view with the thermal emission and reflected-light phase correction evaluated at **first contact** by default, because you don't see the planet near zero phase if it is eclipsing (well, unless it's grazing... but then why would [anyone](https://arxiv.org/abs/2611.17300v1) observe it?). Set `eclipse_phase_angle=0` for exactly zero phase, especially if you are comparing to other models that assume a uniform dayside. To see the planet at several phases, use the phase curve. Phase angles are in degrees, with 0° at full phase (eclipse) and 180° at new phase (transit), while orbital phases are unitless with 0.5 at eclipse and 0 at transit. 
 
 ```python
 params.update(
