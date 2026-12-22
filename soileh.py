@@ -47,7 +47,7 @@ DISK_RESULTS = ("lighting", "lit_sky_fractions", "soft_shadows", "mu", "wmu", "d
                 "twilight_mu", "twilight_points", "A_s", "A_B", "starlight_caught")
 
 
-def run_soileh(params, response=None, verbose=True, check_response=True, sintered_response=None):
+def run_soileh(params, response=None, verbose=True, check_response=True, sintered_response=None, show_progress=True):
     """
     runs soileh for params (start from dict(PARAMS, ...)) and returns a dict: lam, dlam [um]; the eclipse spectrum depth
     = (Rp/R*)^2 Fp/F* with depth_thermal and depth_reflected, the planet's flux Fp [W m^-2 um^-1], Tb [K] and the albedos;
@@ -62,6 +62,8 @@ def run_soileh(params, response=None, verbose=True, check_response=True, sintere
     one on another wavelength grid; the optics
     that it was built from then stand for those of optics_file and its weathering everywhere, also in what the observer sees
     sintered_response: with sinter_T, a RegolithResponse of the sintered rock to reuse, built for list_sintered_parameters(params)
+    show_progress: counts the disk points on one line as they are solved, "disk points: 5/11 solved", whatever verbose
+    is (write.Progress); False prints nothing of it
     blackbody = True in params runs a smooth blackbody instead, whatever the optics, the surface settings and the responses
     """
 
@@ -71,15 +73,15 @@ def run_soileh(params, response=None, verbose=True, check_response=True, sintere
         params, response, sintered_response = list_blackbody_parameters(params), None, None
     check_parameters(params)
     if not params["strict"]:
-        return solve_planet(params, response, verbose, check_response, sintered_response)
+        return solve_planet(params, response, verbose, check_response, sintered_response, show_progress)
 
     # strict: a solve that doesn't converge is an error
     with warnings.catch_warnings():
         warnings.simplefilter("error", column.ConvergenceWarning)
-        return solve_planet(params, response, verbose, check_response, sintered_response)
+        return solve_planet(params, response, verbose, check_response, sintered_response, show_progress)
 
 
-def solve_planet(params, response, verbose, check_response, sintered_response):
+def solve_planet(params, response, verbose, check_response, sintered_response, show_progress):
     """ runs soileh for parameters that have passed their check; arguments and results as run_soileh """
 
     # read the star and the regolith optics onto the wavelength grid [um], then weather the regolith; a response that is
@@ -136,11 +138,14 @@ def solve_planet(params, response, verbose, check_response, sintered_response):
     # eclipse, which comes first, and from those of the phase curve
     has_eclipse, has_phase_curve = bool(params["return_eclipse"]), list_phase_curve_angles(params) is not None
     n_threads = params["n_threads"] or min(params["n_mu"], os.cpu_count())
+    progress = write.Progress() if show_progress else None
     with ThreadPoolExecutor(n_threads) as threads:
         solution = disk.solve_disk(params, regolith, system, pick_light_options(params), theta_star=theta_star, sintered=sintered,
-                                   seen_at_eclipse=has_eclipse, seen_at_phases=True, map_points=threads.map)
+                                   seen_at_eclipse=has_eclipse, seen_at_phases=True, map_points=threads.map, progress=progress)
         seen = phase_curve.calculate_phase_curve(params, response, solution, system, F_star, regolith.phases,
                                                  exit_response=exit_response, theta_star=theta_star)
+    if progress is not None:
+        progress.finish()
 
     observed_phases = None
     if has_phase_curve:

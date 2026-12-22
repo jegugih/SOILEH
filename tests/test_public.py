@@ -324,7 +324,8 @@ def test_readme_example(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     names = {}
     exec(example, names)
-    printed = [float(value) for value in re.findall(r": ([\d.]+)", capsys.readouterr().out)]
+    results = [line for line in capsys.readouterr().out.splitlines() if not line.startswith("disk points")]    # not the progress line
+    printed = [float(value) for value in re.findall(r": ([\d.]+)", "\n".join(results))]
     assert printed[0] == pytest.approx(lam, abs=0.006)
     assert printed[1] == pytest.approx(total, abs=0.06) and printed[3] == pytest.approx(reflected, abs=0.06)
 

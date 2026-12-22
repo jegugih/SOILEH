@@ -425,11 +425,14 @@ def calculate_phase_curve(params, response, disk, system, F_star, phases, *, exi
     # and past a quarter phase a ring at the horizon of each angle, which ends the polynomials there
     rings = [pick_ring(index) for index in range(mu.size)]
     horizon_mu = place_horizon_rings(disk, alpha)
+    explain = (lambda reason: None) if disk.progress is None else disk.progress.explain
+    explain("horizon")
     horizon_points, horizon_thermal, horizon_reflected = solve_horizon_rings(disk, horizon_mu, alpha, lam)
     ring_weights, horizon_weights = calculate_ring_weights(mu, mu_weight, disk.mu_edges, alpha, horizon_mu)
     ring_thermal = np.array([ring[0] for ring in rings])
     F_thermal = np.einsum("ak,kal->al", ring_weights, ring_thermal) + horizon_weights[:, None] * horizon_thermal
     F_reflected = np.einsum("ak,kal->al", ring_weights, np.array([ring[1] for ring in rings])) + horizon_weights[:, None] * horizon_reflected
+    explain("thin crescents")
     crescent_mu, crescent_points, crescent_weights = sum_thin_crescents(disk, alpha, F_thermal, F_reflected)
     served = crescent_weights.any(axis=1)
     ring_weights, horizon_weights = np.where(served[:, None], 0.0, ring_weights), np.where(served, 0.0, horizon_weights)
@@ -446,6 +449,7 @@ def calculate_phase_curve(params, response, disk, system, F_star, phases, *, exi
     # heat it is dark
     has_night_side = bool(system.F_int > 0)
     solve_night = disk.solve_regolith if disk.solve_past_terminator is None else disk.solve_past_terminator
+    explain("night side")
     night_point = solve_night(night_mu0) if has_night_side else None
     night_thermal = np.zeros(F_thermal.shape)
     if has_night_side:

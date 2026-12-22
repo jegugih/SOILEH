@@ -5,6 +5,8 @@ import hashlib
 import json
 import os
 import subprocess
+import sys
+import threading
 
 import numpy as np
 
@@ -19,6 +21,74 @@ from soileh_source.parameters import list_phase_curve_angles, list_sintered_para
 
 # arrays of each disk point in {prefix}_columns.npz: name in the file, name in the code
 SAVED_COLUMN_ARRAYS = dict(T="T", c="cos_incidence", area="area", v="exchange_fraction", weight="visible_weight", it="tilt_bin")
+
+
+# ---------------------------------------------------------------- progress of a run
+class Progress:
+    """
+    prints how many disk points of a run are solved, on one line that it rewrites: "disk points: 5/11 solved"
+    the total grows as the run finds that it needs more of them, and the line then says what for:
+    "disk points: 13/17 solved (11, +2 hot cap, +4 horizon)"
+    in a terminal only; elsewhere, one line at the end
+    """
+
+    def __init__(self):
+        self.n_solved, self.n_total, self.n_expected = 0, 0, 0
+        self.reason, self.n_added = None, {}
+        self.lock = threading.Lock()
+        self.rewrites = sys.stdout.isatty()
+
+    def explain(self, reason):
+        """ names what the points that are not expected are solved for from here on, e.g. "horizon" """
+
+        with self.lock:
+            self.reason = reason
+
+    def expect(self, n_points):
+        """ adds points that are about to be solved to the total """
+
+        with self.lock:
+            self.n_total += n_points
+            self.n_expected += n_points
+            self.print_line()
+
+    def start_point(self):
+        """ counts a point that starts being solved, unless expect has counted it """
+
+        with self.lock:
+            if self.n_expected > 0:
+                self.n_expected -= 1
+            else:
+                self.n_total += 1
+                self.n_added[self.reason] = self.n_added.get(self.reason, 0) + 1
+
+    def finish_point(self):
+        """ counts a solved point """
+
+        with self.lock:
+            self.n_solved += 1
+            self.print_line()
+
+    def make_line(self):
+        """ returns the line: the count, and what the points beyond those expected at the start were solved for """
+
+        line = f"disk points: {self.n_solved}/{self.n_total} solved"
+        if self.n_added:
+            added = ", ".join(f"+{count} {reason or 'more'}" for reason, count in self.n_added.items())
+            line += f" ({self.n_total - sum(self.n_added.values())}, {added})"
+
+        return line
+
+    def print_line(self):
+        """ rewrites the line, in a terminal """
+
+        if self.rewrites:
+            print("\r" + self.make_line(), end="", flush=True)
+
+    def finish(self):
+        """ ends the line, or prints it where it was not rewritten """
+
+        print("" if self.rewrites else self.make_line(), flush=True)
 
 
 # ---------------------------------------------------------------- texts
