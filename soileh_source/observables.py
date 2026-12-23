@@ -148,8 +148,7 @@ def summarize_eclipse(params, response, disk, system, seen):
                    Tb_thermal=planck.calculate_brightness_temperature(lam, F_thermal / np.pi),
                    beaming_thermal=np.sum(F_thermal * dlam) / (2.0 / 3.0 * system.S_bol + system.F_int),
                    beaming=np.sum(F_planet * dlam) / (2.0 / 3.0 * system.S_bol + system.F_int),
-                   **{name: seen[name] for name in ("night_side", "night_point", "crescent_mu", "crescent_points")},
-                   horizon_points=[point for point in [seen.get("horizon_points")] if point is not None], contributions=None)
+                   night_side=seen["night_side"], night_point=seen["night_point"], contributions=None)
     if params["return_contributions"]:
         summary["contributions"] = contribution.calculate_disk_contributions(disk, response.z_int, seen)
     summary.update(calculate_albedos(disk, F_reflected, system, dlam))

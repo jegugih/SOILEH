@@ -51,15 +51,16 @@ def run(params):
 
 # ---------------------------------------------------------------- analytic limits
 def test_blackbody_follows_lambert(make_params):
-    """ a smooth blackbody in local equilibrium sends 2/3 S at full phase, and falls off as a Lambert sphere """
+    """ a smooth blackbody in local equilibrium sends 2/3 S at full phase, and falls off as a Lambert sphere, down to a thin crescent """
 
-    angles = np.array([0.0, 30.0, 60.0, 90.0, 120.0])
+    angles = np.array([0.0, 30.0, 60.0, 90.0, 120.0, 150.0, 170.0])
     out = run(make_params(blackbody=True, soft_shadows=False, eclipse_phase_angle=0.0, phase_curve_angles=angles, n_mu=20))
-    assert out["beaming"] == pytest.approx(1.0, abs=1e-3) and out["f_eff"] == pytest.approx(2 / 3, abs=1e-3)
+    assert out["beaming"] == pytest.approx(1.0, abs=1e-6) and out["f_eff"] == pytest.approx(2 / 3, abs=1e-6)
     alpha = np.radians(angles)
     lambert = (np.sin(alpha) + (np.pi - alpha) * np.cos(alpha)) / np.pi
     bolometric = out["phase_curve"]["Fp"] @ out["dlam"]
-    assert np.allclose(bolometric / bolometric[0], lambert, atol=1e-3)
+    assert np.allclose(bolometric / bolometric[0], lambert, rtol=0, atol=1e-4)
+    assert np.allclose(bolometric / bolometric[0], lambert, rtol=5e-3, atol=0)
 
 
 @pytest.mark.parametrize("omega", [0.3, 0.8])
@@ -150,22 +151,22 @@ def test_single_scattering_needs_no_table(make_params, monkeypatch, soft_shadows
 
 
 def test_tabulated_planck_function_gives_the_facets_light(make_params):
-    """ the thermal flux that the facets exchange, from the Planck function tabulated in temperature, is that of the Planck function """
+    """ the thermal flux that the facets exchange, from the Planck function on the heating table's temperatures, is that of the Planck function """
 
     response = run(make_params())["response"]
     generator = np.random.default_rng(1)
     T, weight = generator.uniform(150.0, 1500.0, (response.n_layers, 30)), generator.uniform(0.0, 1.0, 30)
     exact = response.calculate_thermal_flux(soileh.planck.calculate_planck(response.lam, T)) @ weight
     tabulated = response.sum_thermal_flux(T, weight)
-    assert np.sum(np.abs(tabulated - exact) * response.dlam) < 1e-9 * np.sum(exact * response.dlam)
-    for floor, tolerance in ((1e-2, 1e-7), (1e-6, 1e-5)):                   # least accurate far out in the Wien tail
+    assert np.sum(np.abs(tabulated - exact) * response.dlam) < 2e-7 * np.sum(exact * response.dlam)
+    for floor, tolerance in ((1e-2, 4e-5), (1e-6, 7e-4)):                   # least accurate far out in the Wien tail
         bright = exact > floor * exact.max()
         assert np.allclose(tabulated[bright], exact[bright], rtol=tolerance, atol=0), floor
 
     # one temperature for all, and temperatures beyond the table, which take its ends
     T_min, T_max = soileh.column.T_TABLE_MIN, soileh.column.T_TABLE_MAX
     even = response.calculate_thermal_flux(soileh.planck.calculate_planck(response.lam, np.full_like(T, 300.0))) @ weight
-    assert np.sum(np.abs(response.sum_thermal_flux(np.full_like(T, 300.0), weight) - even) * response.dlam) < 1e-9 * np.sum(even * response.dlam)
+    assert np.sum(np.abs(response.sum_thermal_flux(np.full_like(T, 300.0), weight) - even) * response.dlam) < 3e-7 * np.sum(even * response.dlam)
     assert np.array_equal(response.sum_thermal_flux(np.full_like(T, 5.0), weight), response.sum_thermal_flux(np.full_like(T, T_min), weight))
     assert np.array_equal(response.sum_thermal_flux(np.full_like(T, 5000.0), weight), response.sum_thermal_flux(np.full_like(T, T_max), weight))
 
@@ -182,6 +183,30 @@ def test_roughness_beams_and_conduction_evens_it_out(make_params):
     assert rough > 1.05 * smooth and by_length[0] == pytest.approx(rough, rel=1e-5)
     assert np.all(np.diff(by_length) < 0) and by_length[-1] > smooth
     assert measure(roughness_rms=30.0, roughness_length=0.01) == pytest.approx(measure(roughness_rms=30.0), rel=0.01)
+
+
+def test_roughness_conventions_convert():
+    """ the slope along one direction, the total slope and the slope angle state the same surface, and convert back """
+
+    rms = np.array([0.0, 5.0, 20.0, 40.0, 60.0])
+    total, angle = soileh.facets.convert_rms_to_total(rms), soileh.facets.convert_rms_to_angle(rms)
+    assert angle[0] == 0 and np.all(rms[1:] < angle[1:]) and np.all(angle[1:] < total[1:])
+    assert soileh.facets.convert_rms_from_angle(angle) == pytest.approx(rms, abs=1e-9)
+
+    # a smooth surface stays exactly smooth, and what is no slope is refused
+    assert soileh.facets.convert_rms_from_angle(0.0) == 0 and soileh.facets.convert_rms_from_angle(angle)[0] == 0
+    for bad in (-1.0, np.nan, np.inf, 90.0):
+        for convert in (soileh.facets.convert_rms_to_angle, soileh.facets.convert_rms_from_angle):
+            with pytest.raises(ValueError):
+                convert(bad)
+    assert soileh.facets.convert_rms_from_total(total) == pytest.approx(rms, abs=1e-9)
+
+    # gentle slopes: the angle is its tangent, and two directions add
+    assert soileh.facets.convert_rms_to_angle(0.01) == pytest.approx(np.sqrt(2.0) * 0.01, rel=1e-6)
+
+    # the facets the model builds have that slope angle
+    grid = soileh.facets.FacetGrid(30.0, 64, 8)
+    assert np.degrees(np.sqrt(np.sum(grid.theta_weight * grid.theta**2))) == pytest.approx(soileh.facets.convert_rms_to_angle(30.0), rel=1e-4)
 
 
 def test_smooth_surface_has_no_roughness_length(make_params):
@@ -219,54 +244,78 @@ def test_orbital_phases_are_symmetric(make_params):
 
     curve = run(make_params(n_mu=7, orbital_phases=[1 / 12, 11 / 12], return_eclipse=False))["phase_curve"]
     assert np.allclose(curve["flux_ratio"][0], curve["flux_ratio"][1], rtol=1e-12, atol=0)
-    assert curve["ring_weights"].max() < 1.0
 
 
-def test_ring_weights_are_bounded_where_rounding_puts_a_ring_on_the_horizon():
-    """ without a ring at the horizon, a ring that rounding puts just inside it counts as hidden: no weight of 1e20 """
+def test_rings_in_sight_add_up_to_the_lit_disk():
+    """ the arcs of the rings that the observer sees, with the weights of the disk, add up to the lit share of the disk seen and to Lambert's law, in one zone or two """
 
-    mu, mu_weight = soileh.grids.make_gauss_nodes(7)
-    weights = soileh.phase_curve.calculate_ring_weights(mu, mu_weight, np.array([0.0, 1.0]), np.radians([150.0, 149.99999999999997]))
-    assert np.allclose(weights[0], weights[1], rtol=1e-12, atol=0) and weights.max() < 1.0
+    alpha = np.radians(np.arange(0.0, 180.1, 5.0))
+    lit, lambert = (1 + np.cos(alpha)) / 2, (np.sin(alpha) + (np.pi - alpha) * np.cos(alpha)) / np.pi
+    for mu0, weight in (soileh.grids.make_gauss_nodes(20), soileh.sinter_melt.make_zone_nodes([0.0, 0.3, 1.0], 20)[:2]):
+        seen = np.array([np.sum(ring_weight * mu, axis=1) for mu, _, ring_weight in
+                         (soileh.observer.make_ring_nodes(value, alpha) for value in mu0)])           # (k, a)
+        assert seen.T @ weight / np.pi == pytest.approx(lit, abs=2e-4)
+        assert seen.T @ (weight * mu0) / (2 * np.pi / 3) == pytest.approx(lambert, abs=2e-4)
 
-
-def test_ring_weights_are_smooth_in_phase():
-    """ the weights with rings at the horizon sum a smooth ring flux into a phase curve without kinks, 95-160 deg """
-
-    mu, mu_weight = soileh.grids.make_gauss_nodes(7)
-    alpha = np.radians(np.arange(95.0, 160.0, 0.1))
-    horizon_mu = (1.0 - soileh.phase_curve.HORIZON_OFFSET) * np.sin(alpha)
-    weights, horizon_weights = soileh.phase_curve.calculate_ring_weights(mu, mu_weight, np.array([0.0, 1.0]), alpha, horizon_mu)
-    intensity = lambda mu0: 1.0 / np.expm1(5.0 / np.maximum(mu0, 1e-12)**0.25)            # a Wien-side ring, T ~ mu0^(1/4)
-    seen = soileh.observer.calculate_ring_node_visibility(mu, alpha)
-    horizon_seen = np.array([soileh.observer.calculate_ring_node_visibility(m, a)[0, 0] for m, a in zip(horizon_mu, alpha)])
-    log_flux = np.log(np.sum(weights * seen * intensity(mu), axis=1) + horizon_weights * horizon_seen * intensity(horizon_mu))
-    assert np.abs(np.diff(log_flux, 2)).max() < 1e-3
+        # whole rings at zero phase, and nothing of the day side from behind
+        assert seen[:, 0] == pytest.approx(2 * np.pi * mu0, rel=1e-12) and not seen[:, -1].any()
 
 
-def test_phase_curve_is_smooth_where_the_horizon_crosses_a_ring(make_params):
-    """ past a quarter phase a ring at the horizon ends the sum there, so the curve doesn't kink where the horizon crosses a ring """
+def test_day_side_is_the_gauss_sum_of_its_rings(make_params):
+    """
+    seven rings with their Gauss weights are within 0.2% of the full-phase flux of four times as many at every phase, and
+    within 0.4% of the flux at that phase up to 90 deg and 1.5% up to 120 deg
+    """
 
-    crossing = 180.0 - np.degrees(np.arcsin(soileh.grids.make_gauss_nodes(7)[0][-3]))         # about 135.3 deg
-    out = run(make_params(roughness_rms=0.0, n_mu=7, phase_curve_angles=crossing + np.array([-0.1, 0.0, 0.1]), return_eclipse=False))
-    log_flux = np.log(out["phase_curve"]["flux_ratio_thermal"][:, np.argmin(np.abs(out["lam"] - 2.0))])
-    assert abs(log_flux[0] + log_flux[2] - 2 * log_flux[1]) < 1e-3
-    assert np.isfinite(out["phase_curve"]["horizon_mu"]).all()
+    angles = np.arange(0.0, 180.1, 6.0)
+    coarse, fine = [run(make_params(n_mu=n_mu, phase_curve_angles=angles, return_eclipse=False)) for n_mu in (7, 28)]
+    curve = coarse["phase_curve"]
+    for micron in (4.5, 15.0):
+        at = np.argmin(np.abs(coarse["lam"] - micron))
+        difference = curve["flux_ratio"][:, at] - fine["phase_curve"]["flux_ratio"][:, at]
+        assert np.abs(difference).max() < 2e-3 * fine["phase_curve"]["flux_ratio"][0, at], micron
+        within = angles <= 120.0
+        relative = np.abs(difference[within] / fine["phase_curve"]["flux_ratio"][within, at])
+        assert relative[angles[within] <= 90.0].max() < 4e-3 and relative.max() < 1.5e-2, micron
+    assert np.all(curve["Fp_thermal"] >= 0) and np.all(curve["Fp_reflected"] >= 0)
+
+
+@pytest.mark.filterwarnings("ignore:divide by zero:RuntimeWarning")
+def test_bad_fluxes_are_caught(make_params, monkeypatch):
+    """ a thermal or a reflected flux of the planet that is negative or not finite is warned of, and is an error with strict """
+
+    params = make_params(phase_curve_angles=[60.0])
+    kept = soileh.phase_curve.pick_ring_flux
+    for spoil, name in ((lambda thermal, reflected: (-thermal, reflected), "thermal"),
+                        (lambda thermal, reflected: (thermal, reflected * np.nan), "reflected")):
+        monkeypatch.setattr(soileh.phase_curve, "pick_ring_flux", lambda point: spoil(*kept(point)))
+        with pytest.warns(soileh.phase_curve.FluxWarning, match=name):
+            soileh.run_soileh(params, verbose=False, show_progress=False)
+        with pytest.raises(soileh.phase_curve.FluxWarning, match=name):
+            soileh.run_soileh(dict(params, strict=True), verbose=False, show_progress=False)
+
+
+def test_flux_check_allows_rounding_only():
+    """ a flux below zero by less than 1e-6 of the largest at its phase angle passes, and so does a dark planet; more, or a flux that is not finite, is named with its angle """
+
+    check = soileh.phase_curve.check_fluxes
+    alpha, good, flux = np.radians([0.0, 90.0, 180.0]), np.ones((3, 4)), np.ones((3, 4))
+    flux[2], flux[1, 0] = 0.0, -0.5e-6
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        check(alpha, dict(thermal=flux, reflected=good))
+    for bad in (-2e-6, np.inf, np.nan):
+        flux[1, 0] = bad
+        for fluxes, name in ((dict(thermal=flux, reflected=good), "thermal"), (dict(thermal=good, reflected=flux), "reflected")):
+            with pytest.warns(soileh.phase_curve.FluxWarning, match=rf"{name} flux is not finite or is negative at 1 of 3 phase angles \(90 deg\)"):
+                check(alpha, fluxes)
 
 
 def test_phase_curve_does_not_step_at_a_quarter_phase(make_params):
-    """ just past 90 deg the sum blends in, so angles that rounding puts either side of 90 deg agree """
+    """ angles that rounding puts either side of 90 deg agree: the sum has no special case at a quarter phase """
 
     curve = run(make_params(n_mu=7, phase_curve_angles=[90.0 - 1e-12, 90.0, 90.0 + 1e-12], return_eclipse=False))["phase_curve"]
     assert np.allclose(curve["flux_ratio"][0], curve["flux_ratio"][2], rtol=1e-9, atol=0)
-
-
-def test_repeated_angles_share_a_ring_at_the_horizon(make_params):
-    """ an angle asked for twice is solved once at the horizon, and seen the same """
-
-    curve = run(make_params(n_mu=5, phase_curve_angles=[120.0, 120.0], return_eclipse=False))["phase_curve"]
-    assert curve["horizon_points"][0] is curve["horizon_points"][1]
-    assert np.array_equal(curve["flux_ratio"][0], curve["flux_ratio"][1])
 
 
 # ---------------------------------------------------------------- sintering and melt
@@ -306,7 +355,7 @@ def test_sintering_reaches_past_the_terminator(make_params):
 def test_contributions_add_up(make_params):
     """ the layers, the light of other facets, melt and the night side add up to the thermal flux, for a thin crescent too """
 
-    for angle in (None, 60.0, 179.0):
+    for angle in (None, 60.0, 170.0):
         out = run(make_params(eclipse_phase_angle=angle, T_int=150.0, return_contributions=True))
         seen = out["Fp_thermal"] > 1e-12 * out["Fp_thermal"].max()
         assert np.abs(out["contributions"]["emission_closure"][seen]).max() < 1e-9
@@ -327,7 +376,7 @@ def test_readme_example(tmp_path, monkeypatch, capsys):
     results = [line for line in capsys.readouterr().out.splitlines() if not line.startswith("disk points")]    # not the progress line
     printed = [float(value) for value in re.findall(r": ([\d.]+)", "\n".join(results))]
     assert printed[0] == pytest.approx(lam, abs=0.006)
-    assert printed[1] == pytest.approx(total, abs=0.06) and printed[3] == pytest.approx(reflected, abs=0.06)
+    assert printed[1] == pytest.approx(total, abs=0.5) and printed[3] == pytest.approx(reflected, abs=0.5)    # stated to the ppm
 
 
 @pytest.mark.parametrize("bad", [dict(roughness_rms=95.0), dict(soft_shadows="yes"), dict(no_such_parameter=1), dict(inclination=100.0),

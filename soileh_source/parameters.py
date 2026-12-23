@@ -38,7 +38,7 @@ PARAMS = dict(                # units and meaning beside each
     n_layers=80, dz_top_frac=0.05, z_max_mult=10.0,  # depth grid; z_max_mult = None: deep enough for diffuse light at every wavelength;
                                                      # n_layers = None: fine enough for that depth and the brightest omega*, 80 to 320
     exact_angles=False,       # column radiation exact in angle (isotropic scattering) instead of two-stream; ~2 s more per response
-    n_mu=7, n_theta=8, n_phi=8,                      # disk nodes, facet tilt and azimuth bins
+    n_mu=7, n_theta=8, n_phi=8,                      # disk nodes, facet tilt and azimuth bins; n_mu = 14 for phase curves
     n_threads=None,           # disk points solved at once, in threads; None = n_mu, up to the number of cores
 
     phase_b=0.0,              # Hapke double Henyey-Greenstein b; 0 = isotropic
@@ -76,7 +76,8 @@ PARAMS = dict(                # units and meaning beside each
     melt_replace=True,        # False = report the melt fractions only
     melt_n=1.6,               # refractive index of the melt or glass (Fresnel reflection and emissivity)
 
-    strict=False,             # True: a solve that doesn't converge, or leaves the tabulated temperatures, is an error, not a warning
+    strict=False,             # True: a solve that doesn't converge or leaves the tabulated temperatures, or a flux of the planet
+                              # that is negative or not finite, is an error, not a warning
 
     return_eclipse=True,      # False: the phase curve only, without the eclipse spectrum and its solve of the disk
     return_contributions=False,  # also return where starlight is absorbed and thermal light is emitted, by layer; writes {prefix}_contributions.npz

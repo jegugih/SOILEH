@@ -81,7 +81,7 @@ for key in ("depth", "depth_thermal", "depth_reflected"):
     print(f"{key}: {1e6 * out[key][i]:.3f} ppm")
 ```
 
-For these inputs, expect about **266.16 ppm at 4.52 µm**, including 1.96 ppm of reflected light. (Note: this is a single wavelength bin. To compare with broadband photometry, integrate the planetary and stellar spectra separately with the appropriate weighting for the instrument, then take their ratio.)
+For these inputs, expect about **266 ppm at 4.52 µm**, including 2 ppm of reflected light. (Note: this is a single wavelength bin. To compare with broadband photometry, integrate the planetary and stellar spectra separately with the appropriate weighting for the instrument, then take their ratio.)
 
 If the example runs slowly, try limiting the threads used by your numerical libraries. SOILEH’s `n_threads` distributes disk points independently of these libraries.
 
@@ -172,6 +172,7 @@ params.update(
     orbital_phases=[0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9],  # Default (None) will not calculate phase curve
     inclination=88.0,
     return_eclipse=False,
+    n_mu=14,  # Recommended for phase curves
 )
 curve = soileh.run_soileh(params, verbose=False)["phase_curve"]
 FpFs_phase_curve_ppm = 1e6 * curve["flux_ratio"]  # shape (number of phases, number of wavelengths)

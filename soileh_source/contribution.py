@@ -76,34 +76,16 @@ def calculate_disk_contributions(disk, z_int, seen):
     heating, emission = np.zeros(n_layers), np.zeros((F_thermal.size, n_layers))
     emission_pool, emission_sintered, emission_melt = np.zeros(F_thermal.size), np.zeros(F_thermal.size), np.zeros(F_thermal.size)
     melt_heating = 0.0
-    for weight, point, ring_weight, ring_thermal in zip(disk.mu_weight, disk.points, seen["ring_weights"], seen["ring_thermal"]):
+    for weight, point, ring_thermal in zip(disk.mu_weight, disk.points, seen["ring_thermal"]):
         if "emission_by_layer" in point and not point.get("sintered", False):
             heating += 2 * weight * (point["stellar_heating"] @ point["area"])
-            emission += ring_weight * point["emission_by_layer"]
-            emission_pool += ring_weight * point["emission_from_pool"]
+            emission += weight * point["emission_by_layer"]
+            emission_pool += weight * point["emission_from_pool"]
         else:
             emission_unlayered = emission_sintered if point.get("sintered", False) else emission_melt
-            emission_unlayered += ring_weight * ring_thermal
+            emission_unlayered += weight * ring_thermal
             absorbed = np.sum(point["stellar_heating"] @ point["area"]) if "stellar_heating" in point else point.get("absorbed_starlight", 0.0)
             melt_heating += 2 * weight * absorbed
-
-    # the rings that a thin crescent has in place of the disk's, next to the terminator; seen only, their heating is the disk's
-    for point, crescent_weight in zip(seen["crescent_points"], seen["crescent_weights"]):
-        if point.get("sintered", False):
-            emission_sintered += crescent_weight * point["ring_flux"][0][0]
-        else:
-            emission += crescent_weight * point["emission_by_layer"]
-            emission_pool += crescent_weight * point["emission_from_pool"]
-
-    # the ring at the horizon past a quarter phase, which ends the polynomials there
-    horizon_point, horizon_weight = seen.get("horizon_points"), seen.get("horizon_weights", 0.0)
-    if horizon_point is not None and horizon_weight != 0:
-        if "emission_by_layer" in horizon_point and not horizon_point.get("sintered", False):
-            emission += horizon_weight * horizon_point["emission_by_layer"]
-            emission_pool += horizon_weight * horizon_point["emission_from_pool"]
-        else:
-            emission_unlayered = emission_sintered if horizon_point.get("sintered", False) else emission_melt
-            emission_unlayered += horizon_weight * horizon_point["ring_flux"][0][0]
 
     # the twilight zone under a stellar disk: past the terminator, loose regolith, or the rock or melt of a cap that reaches it
     for weight, point in zip(disk.twilight_weight, disk.twilight_points):

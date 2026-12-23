@@ -16,6 +16,8 @@ MIN_SHADOWED_SHARE = 1e-12      # smallest shadowed share of a tilt bin's area t
 N_LIGHT_SKY_MU, N_LIGHT_SKY_AZIMUTH = 16, 16     # Gauss nodes of the sky fractions by light: per panel in mu, and in azimuth
 N_SHADOW_LEVELS = 3             # soft shadows: classes of lit area, by how much of the stellar disk lights them
 CORRELATION_SLOPE = 4.41        # lambda = 4.41 Delta / (4.41 Delta + 1), Delta in rad (van Ginneken et al. 1998)
+N_SLOPE_ANGLE_NODES = 48        # Gauss nodes of the mean square slope angle, on each of its two panels
+STEEP_SLOPE = 8.0               # the panels meet at this many times the RMS slope: exp(-32) of the facets are steeper
 
 
 def convert_rms_to_total(rms):
@@ -28,6 +30,46 @@ def convert_rms_from_total(rms_total):
     """ converts a total-slope RMS arctan sqrt<tan^2 theta> [deg] to the one-directional RMS slope [deg] """
 
     return np.degrees(np.arctan(np.tan(np.radians(rms_total)) / np.sqrt(2.0)))
+
+
+def convert_rms_to_angle(rms):
+    """
+    converts a one-directional RMS slope [deg] to the RMS of the slope angle sqrt<theta^2> [deg], weighted by horizontal
+    area: the roughness of thermophysical models of asteroids (Rozitis & Green 2011, Eqs. 36-37)
+    """
+
+    rms = np.asarray(rms, dtype=float)
+    if not np.all((rms >= 0) & (rms < 90)):
+        raise ValueError(f"a one-directional RMS slope must lie within 0-90 deg, not {rms}")
+    scale = np.where(rms > 0, np.tan(np.radians(rms)), 1.0)[..., None]
+
+    # <theta^2> = int 2 theta P(tilt > theta) d theta, P = exp(-tan^2 theta / (2 tan^2 rms)): the bulk, then the steep facets
+    node, weight = grids.make_gauss_nodes(N_SLOPE_ANGLE_NODES)
+    split = np.arctan(STEEP_SLOPE * scale)
+    mean_square = 0.0
+    for start, width in ((0.0, split), (split, 0.5 * np.pi - split)):
+        theta = start + width * node
+        mean_square = mean_square + np.sum(2.0 * theta * np.exp(-0.5 * (np.tan(theta) / scale)**2) * width * weight, axis=-1)
+
+    return np.degrees(np.sqrt(mean_square)) * (rms > 0)
+
+
+def convert_rms_from_angle(rms_angle):
+    """
+    converts the RMS of the slope angle sqrt<theta^2> [deg] to the one-directional RMS slope [deg], by bisection; a
+    smooth surface stays exactly 0, which is what the model takes for smooth
+    """
+
+    rms_angle = np.asarray(rms_angle, dtype=float)
+    if not np.all((rms_angle >= 0) & (rms_angle < 90)):
+        raise ValueError(f"an RMS slope angle must lie within 0-90 deg, not {rms_angle}")
+    low, high = np.zeros_like(rms_angle), np.full_like(rms_angle, 90.0)
+    for _ in range(60):
+        middle = 0.5 * (low + high)
+        below = convert_rms_to_angle(middle) < rms_angle
+        low, high = np.where(below, middle, low), np.where(below, high, middle)
+
+    return np.where(rms_angle > 0, 0.5 * (low + high), 0.0)
 
 
 def calculate_mean_positive_projection(A, B):

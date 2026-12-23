@@ -20,11 +20,8 @@ from soileh_source import phys_const as pc
 from soileh_source import planck
 from soileh_source.scattering import MAX_OMEGA, pick_single_scattering
 
-# heating table
+# heating table, and the Planck function on its temperatures for the light that the facets exchange
 T_TABLE_MIN, T_TABLE_MAX = 15.0, 4000.0         # temperatures covered, in K
-
-# Planck function tabulated in temperature, for the light that the facets exchange (RegolithResponse.sum_thermal_flux)
-N_PLANCK_T = 1000                               # temperatures in it, over the range of the heating table
 
 # depth grid
 N_BISECTIONS = 200                              # steps of the bisection for the growth factor of the layers
@@ -214,7 +211,6 @@ class RegolithResponse:
         else:
             absorption_per_B = self.calculate_source_responses()
         self.tabulate_heating(absorption_per_B, n_T)
-        self.tabulate_planck()
         self.build_conduction_matrix(k_cond)
 
     # ------------------------------------------------------------ setup
@@ -454,24 +450,21 @@ class RegolithResponse:
         return absorption_per_B
 
     def tabulate_heating(self, absorption_per_B, n_T):
-        """ tabulates sum_l absorption_per_B B_l(T), the heating of layer i by layer j, and its slope in T as (j, T, i) """
+        """
+        tabulates sum_l absorption_per_B B_l(T), the heating of layer i by layer j, and its slope in T as (j, T, i), and
+        keeps the Planck function and its slope on the same temperatures, (T, l) each, for sum_thermal_flux
+        """
 
         N = self.n_layers
         self.T_table = np.geomspace(T_TABLE_MIN, T_TABLE_MAX, n_T)
         B, dB_dT = planck.calculate_planck_and_derivative(self.lam, self.T_table)
+        self.planck_table, self.planck_slope_table = np.ascontiguousarray(B.T), np.ascontiguousarray(dB_dT.T)
 
         absorption_by_source = absorption_per_B.transpose(2, 1, 0).copy()                                # (j, i, l)
         self.heating_table, self.heating_slope_table = np.empty((N, n_T, N)), np.empty((N, n_T, N))
         for j in range(N):
             self.heating_table[j] = (absorption_by_source[j] @ B).T
             self.heating_slope_table[j] = (absorption_by_source[j] @ dB_dT).T
-
-    def tabulate_planck(self):
-        """ tabulates the Planck function and its slope in temperature, (T, l) each, for sum_thermal_flux """
-
-        self.planck_T = np.geomspace(T_TABLE_MIN, T_TABLE_MAX, N_PLANCK_T)
-        B, dB_dT = planck.calculate_planck_and_derivative(self.lam, self.planck_T)
-        self.planck_table, self.planck_slope_table = np.ascontiguousarray(B.T), np.ascontiguousarray(dB_dT.T)
 
     def build_conduction_matrix(self, k_cond):
         """ builds K_cond [W m^-2 K^-1], so that K_cond T is the conductive heating of the layers; k_cond [W m^-1 K^-1] """
@@ -598,13 +591,13 @@ class RegolithResponse:
         """
         returns the thermal flux out of the tops of columns at temperatures T_lay (j, n), summed over the columns with
         weight (n): calculate_thermal_flux(B(T_lay)) @ weight, (l), with the Planck function interpolated in temperature
-        from its table by cubic Hermite polynomials, as interpolate_heating does for the heating, so that nothing is
-        built by wavelength, layer and column; temperatures beyond the table take its ends, and a sum that the
-        interpolation leaves below zero, far out in the Wien tail, is zero
+        on the heating table's temperatures by cubic Hermite polynomials, as interpolate_heating does for the heating,
+        so that nothing is built by wavelength, layer and column; temperatures beyond the table take its ends, and a
+        sum that the interpolation leaves below zero, far out in the Wien tail, is zero
         """
 
         # position t in [0, 1] between the two nearest temperatures of the table
-        table_T = self.planck_T
+        table_T = self.T_table
         T = np.clip(T_lay, table_T[0], table_T[-1])
         k = np.clip((np.log(T / table_T[0]) / np.log(table_T[1] / table_T[0])).astype(int), 0, table_T.size - 2)
         dT = table_T[k + 1] - table_T[k]

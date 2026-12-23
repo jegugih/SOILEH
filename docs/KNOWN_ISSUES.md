@@ -29,7 +29,7 @@ Near full phase, `lit_sky_fractions = True` (the default) makes a rough planet s
 - **Past the terminator.** A cap that reaches the terminator goes on into the twilight zone and the night side, wherever those exceed the threshold by the same test; the metadata lists their surfaces (`past_terminator`). The melt there is lit by the part of the stellar disk that is up, as the regolith is (with `soft_shadows`). With `facet_mean = "visible"`, those points are tested by the mean by area, since the star sees none of their facets, and a warning says so.
 - **Tested on the mean of the facets.** A disk point sinters or melts only when the *mean* temperature profile averaged over facets exceeds the threshold. Facets hotter than the mean can exceed it at disk points that stay un-sintered/un-molten.
 - **Surfaces are not mixed** within a disk point: one material per ring of the disk. You could in theory have a sintered layer below an unsintered layer, and this code doesn't do that.
-- **The melt is flat (no roughness), opaque and isothermal.** With `soft_shadows` it absorbs the starlight of each source of the stellar disk with that source's Fresnel reflectance, as the regolith is lit, but its glint mirrors a point star: on or off, with no finite stellar disk and no roughness. Its zone of the disk has four times `n_mu` rings, since its points cost almost nothing and its crescent is steep: a molten day side with `n_mu = 7` is within 0.005% of 96 rings up to 175° (with `n_mu` rings it was off by up to 6.5% at 160° and 7% at 175°).
+- **The melt is flat (no roughness), opaque and isothermal.** With `soft_shadows` it absorbs the starlight of each source of the stellar disk with that source's Fresnel reflectance, as the regolith is lit, but its glint mirrors a point star, with no finite stellar disk and no roughness: it is on where melt covers the point halfway between the star and the observer, and off otherwise, so it switches as the edge of a cap crosses that point (by 0.9 ppm for a small cap on the planet of the README's example, and by more for a wider one: 1.3 ppm with `melt_T` = 1050 K, 8 ppm for a cap out to μ0 = 0.14). Its zone of the disk has four times `n_mu` rings, since its points cost almost nothing and its light is steep in μ0: a molten day side with `n_mu = 7` is within 0.03% of 96 rings up to 150° and 0.2% up to 165°.
 - **Contributions.** Sintered rock has its own layers, so its emission is counted in `emission_sintered`, not by layer.
 
 
@@ -60,32 +60,29 @@ Near full phase, `lit_sky_fractions = True` (the default) makes a rough planet s
 
 ## Numerical issues
 
-- **Thin crescents.** The cut of the observer's horizon through the disk is integrated exactly, and a crescent that holds
-  fewer than three of the `n_mu` rings gets five of its own. For basalt powder against 192 rings, `n_mu = 7` was within
-  0.04% of a fine disk up to 120° and within 0.6% beyond in thermal light, and the reflected light of a rough surface
-  under a point star was off by up to 2.6% at 160–175° (0.7% under the stellar disk), before the rings at the horizon
-  below. A thin crescent that shares the rings of a thicker one differs from the same angle asked for alone by up to
-  0.2% in thermal light (4% in the reflected light of a rough surface under a point star).
-- **Rings at the horizon.** Past a quarter phase, the polynomials that carry the rings' light across the disk reached
-  past the rings in sight, and the phase curve stepped by up to 1.3% wherever the horizon crossed a ring. So each phase
-  angle past 90°, other than the thin crescents and 180°, gets one more ring, solved just inside the horizon, which ends
-  the polynomials there; the disk's ring next below fades out as it nears it, and over the first 5° past a quarter
-  phase the sum blends in from that of a quarter phase, so that 90° doesn't step. A ring at the horizon is solved once
-  for each distinct angle. On a synthetic planet near 950 K with
-  `n_mu = 7`, against 64 rings, the kinks are 20 to 45 times smaller for a smooth surface and 2 to 11 times for an RMS
-  slope of 30°, at 2 and 15 µm, and the flux is about as close to a fine disk as before: within 1.0% up to 150° and
-  3.5% at 151–170° (0.9% and 3.0% before). The kinks that remain are next to 162°, where a crescent gets rings of its
-  own. Each such angle costs one more solve, a third more time for 13 angles from 0 to 180°. A sintered or molten cap
-  that the horizon cuts is carried by its rings in sight and its ring at the horizon, and by that ring alone when none
-  is in sight; where melt reaches the terminator, a thin crescent keeps the disk's rings and its ring at the horizon.
-- **Night side.** Heated from below, it is `n_mu` rings with their own weights, without the integral of the horizon's
-  cut that the day side has. With `T_int` = 1000 K, `n_mu = 7` is within 0.03% of 64 rings from 60° to 180°, and
-  0.5% off at 30°, where only a sliver of the night side is seen.
+- **Sum over the disk.** The day side is the sum of its `n_mu` rings of constant stellar zenith angle with their Gauss
+  weights. Each ring is summed over the arc that the observer sees, but the observer's horizon crosses the disk at
+  μ0 = sin α, where the flux of a ring has a kink in μ0, which the Gauss sum does not resolve. For six synthetic
+  planets with eclipse depths of 140–840 ppm at 3–18 µm (smooth and rough, bright and dark, with melt, internal heat
+  or a point star), at every degree of phase, `n_mu = 7` is within 0.8 ppm of 64 rings at every phase, and the
+  eclipse depth at first contact (8.7°) within 0.35 ppm (0.04%). As a share of the flux at that phase it is within
+  0.2% up to 90°, 1% up to 120°, 5.5% up to 150° and 17% up to 165°, and worse beyond, where the day side sends less
+  than 4 ppm. For phase curves `n_mu = 14` is recommended: within 0.15 ppm at every phase and 0.05 ppm at the
+  eclipse (0.04% of the flux up to 90°, 0.2% up to 120°, 0.9% up to 150°, 2.8% up to 165°). A crescent thinner than
+  the lowest ring, past 178.5° for `n_mu = 7`, sends only the light of the twilight zone and the night side. Raise
+  `n_mu` further where the shape of a thin crescent matters: the run time grows in proportion. Until December 2026 the weights of the rings came from
+  polynomials through the rings in sight, with more rings solved at the observer's horizon and for thin
+  crescents. With `n_mu = 7` those were within 0.2 ppm, and 1.3% up to 165°, but a phase curve of many angles took
+  3 to 10 times as long, and the weights diverged just past a quarter phase where a small molten cap held about forty
+  rings or more (`n_mu` of 10 and up), or the whole day side more than about a hundred.
+- **Night side.** Heated from below, it is `n_mu` rings with their Gauss weights, as the day side is. With
+  `T_int` = 1000 K, `n_mu = 7` is within 0.25% of 64 rings from 60° to 180° (0.1% from 90°), and 1 to 3% off around
+  30°, depending on the star's angular size, where only a sliver of the night side is seen.
 - **Stellar disk and twilight zone.** With `soft_shadows`, the star is 2 × 3 sources and the twilight zone past the
   terminator is 4 rings, whatever `n_mu` is. For a star of angular radius 11° and a smooth surface, the thermal light
-  against 16 × 24 sources and 24 rings is within 0.1% up to a phase angle of 90°, −0.7% at 150°, −1% at 170° and +5% at
+  against 16 × 24 sources and 24 rings is within 0.1% up to a phase angle of 90°, −0.7% at 150°, −1.7% at 170° and +5% at
   180° (0.02 ppm at 15 µm). A rough surface (RMS 30°) is also 0.3% too bright at full phase, and its reflected light
-  2.5% too faint at 170°. The numbers are `N_DISK_RADII` and `N_DISK_ANGLES` in `stellar_disk.py` and
+  about 2% too faint at 170°. The numbers are `N_DISK_RADII` and `N_DISK_ANGLES` in `stellar_disk.py` and
   `N_TWILIGHT_RINGS` in `disk.py`, not parameters.
 - **Memory.** A column response keeps two arrays of 8 `n_lam` `n_layers`² bytes. Building it takes 5.9 GiB for 1,600
   wavelengths and 320 layers, and 0.7 GiB for 80 layers, with either solver. A run of 1,600 wavelengths, 80 layers and
@@ -97,10 +94,10 @@ Near full phase, `lit_sky_fractions = True` (the default) makes a rough planet s
   columns and the E3 integrals of the exact-angle response are worked out once for all wavelengths, which makes a run
   about three times faster than with a δ\* that varies (2.7 s against 8.1 s for the run above, on one thread). The
   results are the same to rounding.
-- **Light between facets from a table.** The thermal light that the facets exchange takes the Planck function from a
-  table of 1,000 temperatures between 15 and 4000 K, by cubic interpolation, as the heating of the layers does. Its
-  spectrum is within 5 × 10⁻⁸ of the Planck function's where it is above 1% of its peak and within 9 × 10⁻⁷ above
-  10⁻⁶ of it, toward short wavelengths; an eclipse depth moves by 2 × 10⁻¹¹ and a temperature by 10⁻⁹ K. On a
-  wavelength grid that ends short of the thermal peak of the coldest facets, their share of that light is less
-  accurate (10⁻⁶ of its power at 100 K on a grid that ends at 5 µm). What the
-  observer sees of the columns' own emission uses the Planck function itself.
+- **Light between facets from a table.** The thermal light that the facets exchange takes the Planck function from
+  the 200 temperatures of the heating table, between 15 and 4000 K, by cubic interpolation, as the heating of the
+  layers does. Its power is within about 10⁻⁷ of the Planck function's, and its spectrum within 3 × 10⁻⁵ where it
+  is above 1% of its peak and within 6 × 10⁻⁴ above 10⁻⁶ of it, toward short wavelengths; an eclipse depth moves by
+  a few 10⁻⁸ and a temperature by a few 10⁻⁶ K. On a wavelength grid that ends short of the thermal peak of the
+  coldest facets, their share of that light is less accurate (3 × 10⁻⁴ of its power at 100 K on a grid that ends at
+  5 µm). What the observer sees of the columns' own emission uses the Planck function itself.

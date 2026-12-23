@@ -19,7 +19,7 @@ from soileh_source import phys_const as pc
 from soileh_source import planck
 from soileh_source import stellar_disk
 
-N_HEMISPHERE = 400              # Gauss nodes of the hemispherical reflectance
+N_HEMISPHERE = 32               # Gauss nodes of the hemispherical reflectance, exact to rounding for n = 1.01 to 5
 
 # Newton iteration for the melt temperature
 N_MELT_T_MAX = 50
@@ -29,14 +29,14 @@ MELT_T_TOLERANCE = 1e-10        # relative
 N_EDGE_MAX = 8                  # extra regolith solves
 EDGE_T_TOLERANCE = 0.05         # in K
 MU0_TERMINATOR = 1e-3           # mu0 that stands for the terminator
-N_LIQUID_BISECTIONS = 60
+N_LIQUID_BISECTIONS = 20        # of the edge of the liquid, to 1e-6 in mu0
 
 # the layers that the tests look at: those above the depth where a vertical beam has given up this share of its heat
 TESTED_STARLIGHT = 0.99
 
 REGOLITH, ROCK, MELT = 0, 1, 2  # the zones of the disk
 MELT_NODE_FACTOR = 4            # the melt's zone has this many times n_mu nodes: its points cost nearly nothing, and its
-                                # crescents are steep, since the Fresnel reflectance takes most of the grazing starlight
+                                # light is steep in mu0, since the Fresnel reflectance takes most of the grazing starlight
 
 
 # ---------------------------------------------------------------- melt surface
@@ -323,8 +323,8 @@ def find_liquid_edge(mu_edge, T_solidus, calculate_temperature):
 
 def make_zone_nodes(edges, n_mu, n_per_zone=None):
     """
-    returns disk nodes and weights with n_mu Gauss nodes in each zone between edges (or n_per_zone[zone]), the mu0 that
-    bound the zones, and the zone of each node; a zone without width has no nodes
+    returns disk nodes and weights with n_mu Gauss nodes in each zone between edges (or n_per_zone[zone]), and the zone
+    of each node; a zone without width has no nodes
     """
 
     counts = [n_mu] * (len(edges) - 1) if n_per_zone is None else list(n_per_zone)
@@ -469,7 +469,7 @@ def solve_zones(params, response, n_mu, mu_sinter, mu_melt, solve_regolith, solv
                 disk_sources=None):
     """
     puts the regolith (mu0 < mu_sinter), the rock and the melt (mu0 > mu_melt) on n_mu nodes each and solves their
-    points; returns the nodes, their weights, the mu0 that bound the zones that have nodes, the zone of each node and the points
+    points; returns the nodes, their weights, the zone of each node and the points
     rock_points: the rock on the nodes of [mu_sinter, 1] if the test for melt solved it, else None
     """
 
@@ -485,7 +485,7 @@ def solve_zones(params, response, n_mu, mu_sinter, mu_melt, solve_regolith, solv
               if kind == MELT else next(rock_points) if kind == ROCK else next(regolith_points)
               for mu0, kind in zip(mu, zone)]
 
-    return mu, mu_weight, np.unique(edges), zone, points
+    return mu, mu_weight, zone, points
 
 
 def summarize_melt(params, response, tested, mu, zone, disk_points, *, S, F_int, disk_sources=None):
@@ -528,8 +528,8 @@ def replace_hot_surface(params, response, mu, mu_weight, disk_points, solve_rego
     exceeds sinter_T, and melt where the surface there, rock or regolith, exceeds melt_T
     solve_regolith(mu0, observed=True), solve_sintered(mu0, observed=True): solve a disk point of the loose regolith and of
     the rock; observed=False leaves out what the observers need, for the points that only their temperatures are wanted of
-    returns the new nodes, their weights, the mu0 that bound the zones, the disk points, and the diagnostics of the
-    sintering and of the melt (None if off)
+    returns the new nodes, their weights, the disk points, and the diagnostics of the sintering and of the melt (None
+    if off)
     sintered_response: the column response of the rock, with solve_sintered; disk_sources: those of a stellar disk, which
     light the melt as they light the regolith (None: a point star)
     map_points: applies a function to several mu0 in order, e.g. the map of a thread pool
@@ -555,9 +555,9 @@ def replace_hot_surface(params, response, mu, mu_weight, disk_points, solve_rego
             mu_melt = tested["mu_edge"]
 
     # the regolith, the rock and the melt on their own nodes
-    zone, mu_edges = np.full(n_mu, REGOLITH), np.array([0.0, 1.0])
+    zone = np.full(n_mu, REGOLITH)
     if mu_sinter < 1.0 or mu_melt < 1.0:
-        mu, mu_weight, mu_edges, zone, disk_points = solve_zones(params, response, n_mu, mu_sinter, mu_melt, solve_regolith, solve_sintered,
+        mu, mu_weight, zone, disk_points = solve_zones(params, response, n_mu, mu_sinter, mu_melt, solve_regolith, solve_sintered,
                                                        rock_points, S=S, F_int=F_int, map_points=map_points, disk_sources=disk_sources)
 
     # shares of the dayside, per horizontal area
@@ -566,4 +566,4 @@ def replace_hot_surface(params, response, mu, mu_weight, disk_points, solve_rego
     if tested is not None:
         melt = summarize_melt(params, response, tested, mu, zone, disk_points, S=S, F_int=F_int, disk_sources=disk_sources)
 
-    return mu, mu_weight, mu_edges, disk_points, sinter, melt
+    return mu, mu_weight, disk_points, sinter, melt

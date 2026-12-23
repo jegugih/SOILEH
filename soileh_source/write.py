@@ -15,7 +15,6 @@ from soileh_source import disk
 from soileh_source import disk_point
 from soileh_source import facets
 from soileh_source import observer
-from soileh_source import phase_curve
 from soileh_source import stellar_disk
 from soileh_source.parameters import list_phase_curve_angles, list_sintered_parameters
 
@@ -28,7 +27,7 @@ class Progress:
     """
     prints how many disk points of a run are solved, on one line that it rewrites: "disk points: 5/11 solved"
     the total grows as the run finds that it needs more of them, and the line then says what for:
-    "disk points: 13/17 solved (11, +2 hot cap, +4 horizon)"
+    "disk points: 13/14 solved (11, +2 hot cap, +1 night side)"
     in a terminal only; elsewhere, one line at the end
     """
 
@@ -39,7 +38,7 @@ class Progress:
         self.rewrites = sys.stdout.isatty()
 
     def explain(self, reason):
-        """ names what the points that are not expected are solved for from here on, e.g. "horizon" """
+        """ names what the points that are not expected are solved for from here on, e.g. "hot cap" """
 
         with self.lock:
             self.reason = reason
@@ -165,7 +164,8 @@ def make_header(params, out, solution):
     header = (f"optics = {optics}{weathered}; star = {params['stellar_file']}; "
               f"Rstar = {params['Rstar']} R_sun, Rp = {params['Rp']} R_earth, "
               f"a = {params['a']} AU, k_cond = {out['response'].k_cond:g} W/m/K, T_int = {params['T_int']} K, "
-              f"roughness_rms = {params['roughness_rms']} deg one-directional (total {facets.convert_rms_to_total(params['roughness_rms']):.2f} deg), "
+              f"roughness_rms = {params['roughness_rms']} deg one-directional (total {facets.convert_rms_to_total(params['roughness_rms']):.2f} deg, "
+              f"slope angle {facets.convert_rms_to_angle(params['roughness_rms']):.2f} deg), "
               f"roughness_length = {params['roughness_length']} m, rerad = {params['rerad']}, "
               f"n_mu = {params['n_mu']}, n_theta = {params['n_theta']}, n_phi = {params['n_phi']}; ")
     if "beaming" in solution:
@@ -407,13 +407,10 @@ def describe_solution(solution):
     energy_ratio = solution["energy_ratio"]
     sinter, melt = solution["sinter"], solution["melt"]
 
-    # every point that was solved for it: the day side, the twilight zone, and for a phase curve its thin crescents and
-    # the night side
-    points = solution["disk_points"] + solution["twilight_points"] + solution.get("crescent_points", [])
+    # every point that was solved for it: the day side, the twilight zone and the night side
+    points = solution["disk_points"] + solution["twilight_points"]
     if solution.get("night_point") is not None:
         points = points + [solution["night_point"]]
-    horizon = solution.get("horizon_points")
-    points = points + [point for point in (horizon if isinstance(horizon, list) else []) if point is not None]
 
     return dict(lighting=solution["lighting"], n_disk_points=len(solution["disk_points"]),
                 n_twilight_rings=len(solution["twilight_points"]), starlight_caught=solution.get("starlight_caught"),
@@ -463,13 +460,15 @@ def make_metadata(params, out):
                               header=read_file_header(params["stellar_file"]))),
         roughness_rms=dict(one_directional_deg=params["roughness_rms"],
                            total_deg=facets.convert_rms_to_total(params["roughness_rms"]),
-                           convention="roughness_rms is the one-directional RMS slope; labels made before 2026-11-22 gave the total slope"),
+                           slope_angle_deg=float(facets.convert_rms_to_angle(params["roughness_rms"])),
+                           convention="roughness_rms is the one-directional RMS slope; labels made before 2026-11-22 gave the total slope; "
+                                      "slope_angle_deg is the RMS of the slope angle that thermophysical models of asteroids quote"),
         column=dict(exact_angles=response.exact_angles, n_layers=response.n_layers, n_layers_needed=response.n_layers_needed,
                     z_max_mult=response.z_max_mult, top_layer_um=response.dz[0] * 1e6, bottom_depth_um=response.z_int[-1] * 1e6,
                     beam_leak=response.beam_leak, k_cond=response.k_cond),
         quadrature=dict(n_lam=response.lam.size, n_mu=params["n_mu"], n_theta=params["n_theta"], n_phi=params["n_phi"],
                         exit_nodes=(observer.EXIT_PANEL_EDGES.size - 1) * observer.N_EXIT_NODES,
-                        ring_nodes=phase_curve.N_RING_NODES, disk_radii=stellar_disk.N_DISK_RADII,
+                        ring_nodes=observer.N_RING_NODES, disk_radii=stellar_disk.N_DISK_RADII,
                         disk_angles=stellar_disk.N_DISK_ANGLES, shadow_levels=facets.N_SHADOW_LEVELS,
                         twilight_rings=disk.N_TWILIGHT_RINGS),
         star_radius_deg=np.degrees(out["theta_star"]), first_contact_deg=np.degrees(out["alpha_contact"]), eclipse=None,

@@ -75,9 +75,10 @@ def run_soileh(params, response=None, verbose=True, check_response=True, sintere
     if not params["strict"]:
         return solve_planet(params, response, verbose, check_response, sintered_response, show_progress)
 
-    # strict: a solve that doesn't converge is an error
+    # strict: a solve that doesn't converge is an error, and so is a flux of the planet that is negative or not finite
     with warnings.catch_warnings():
         warnings.simplefilter("error", column.ConvergenceWarning)
+        warnings.simplefilter("error", phase_curve.FluxWarning)
         return solve_planet(params, response, verbose, check_response, sintered_response, show_progress)
 
 
